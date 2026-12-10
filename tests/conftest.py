@@ -16,7 +16,10 @@ import pytest
 def _isolate_credential_writes(tmp_path_factory, monkeypatch):
     """Point every credential write at a per-test temporary file."""
     import lupe.env_file
+    import lupe.token_cache
 
-    sandbox = tmp_path_factory.mktemp("credentials") / ".env"
+    sandbox_dir = tmp_path_factory.mktemp("credentials")
+    sandbox = sandbox_dir / ".env"
     monkeypatch.setattr(lupe.env_file, "default_env_path", lambda: sandbox)
+    monkeypatch.setattr(lupe.token_cache, "cache_path", lambda: sandbox_dir / "tokens.json")
     return sandbox

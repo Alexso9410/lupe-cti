@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Persistent token cache** (`lupe/token_cache.py`): Spamhaus issues a 24-hour JWT and asks clients to request only one token per window, but the CLI is a short-lived process, so every invocation logged in again and risked throttling. Tokens are now cached between runs in `token-cache.json` inside the user config directory, `0600`, written atomically. Only the token is stored, never the password or the account identifier (entries are keyed by a salted hash), and a corrupt cache just triggers a fresh login.
 - **YARAify** plugin (hash) — YARA scan tasks and metadata for a sample, using the same abuse.ch Auth-Key as the other abuse.ch sources.
 - **Shodan InternetDB** plugin (IP) — open ports, CVEs, hostnames and tags. No API key required.
 - **RDAP** plugin (domain, IP) — machine-readable registration data over HTTPS, following the rdap.org bootstrap redirect. No API key required, and a more reliable replacement for the raw-socket whois lookup.

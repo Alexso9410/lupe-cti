@@ -116,6 +116,27 @@ class TestAuthentication:
 
     @respx.mock
     @pytest.mark.asyncio
+    async def test_persisted_token_avoids_a_second_login(self):
+        """A new process must reuse the 24h token instead of logging in again."""
+        login = respx.post(_LOGIN).mock(
+            return_value=httpx.Response(200, json={"token": "jwt-token"})
+        )
+        respx.get(url__startswith="https://api.spamhaus.org/api/intel/").mock(
+            return_value=httpx.Response(200, json=_LISTED)
+        )
+
+        async with httpx.AsyncClient() as client:
+            await _plugin().enrich(IOC(type=IOCType.ipv4, value="1.2.3.4"), client)
+            assert login.call_count == 1
+
+            # Simulate a fresh CLI run: the in-memory cache is gone, the file is not.
+            clear_token_cache()
+            await _plugin().enrich(IOC(type=IOCType.ipv4, value="5.6.7.8"), client)
+
+        assert login.call_count == 1, "the persisted token should have been reused"
+
+    @respx.mock
+    @pytest.mark.asyncio
     async def test_preissued_token_skips_login(self):
         login = respx.post(_LOGIN).mock(return_value=httpx.Response(200, json={"token": "x"}))
         lookup = respx.get(_LOOKUP).mock(return_value=httpx.Response(200, json=_LISTED))

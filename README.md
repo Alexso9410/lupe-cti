@@ -325,6 +325,7 @@ API keys have exactly one store: the environment or `.env`. Nothing is duplicate
 - Before each write a timestamped backup is kept, and the file is restricted to `0600` where the platform supports it. Only variable names are ever logged, never values.
 - The panel never displays a stored secret back: `load_settings()` returns secret fields empty. To see *which* keys are configured, use `lupe config show` or `configured_fields()` in the app.
 - `lupe.toml` is no longer used for secrets. If you have one from an older version, its keys are ignored; move them into `.env`.
+- **Short-lived API tokens are cached between runs.** Providers such as Spamhaus issue a 24-hour JWT and ask clients to request only one per window, so the token is stored in `token-cache.json` inside the user config directory, not in the repository. The cache holds only the token — never the password — and its entry key is a salted hash, so the file does not reveal which account it belongs to. It is written `0600` and atomically; a corrupt or missing file simply means "log in again". On Windows POSIX modes do not apply, so these files rely on the per-user configuration directory (`%LOCALAPPDATA%`), which other users cannot read.
 - If you installed Lupe from a wheel while developing, run `pip install -e .` so the app runs the code in your working copy instead of a stale copy in `site-packages`.
 
 ### Reporting Vulnerabilities

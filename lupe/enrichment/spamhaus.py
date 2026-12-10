@@ -23,8 +23,11 @@ import httpx
 
 from lupe.enrichment.base import EnrichmentPlugin, report_plugin_failure
 from lupe.models import IOC, EnrichmentResult, IOCType, Severity
+from lupe.token_cache import clear_token, load_token, store_token
 
 logger = logging.getLogger(__name__)
+
+_TOKEN_NAMESPACE = "spamhaus"
 
 _LOGIN_URL = "https://api.spamhaus.org/api/v1/login"
 _LOOKUP_BASE = "https://api.spamhaus.org/api/intel/v1/byobject/cidr"
@@ -88,6 +91,13 @@ class SpamhausPlugin(EnrichmentPlugin):
         if cached is not None and cached[1] > now + 60:
             return cached[0]
 
+        # A previous CLI invocation may already hold a valid 24h token. Spamhaus
+        # asks for one login per window, so reuse the persisted one first.
+        persisted = load_token(_TOKEN_NAMESPACE, self._username)
+        if persisted is not None:
+            _token_cache[self._username] = persisted
+            return persisted[0]
+
         try:
             response = await client.post(
                 _LOGIN_URL,
@@ -116,7 +126,9 @@ class SpamhausPlugin(EnrichmentPlugin):
             report_plugin_failure("Spamhaus: login response contained no token")
             return None
 
-        _token_cache[self._username] = (str(token), _parse_expiry(body.get("expires"), now))
+        expiry = _parse_expiry(body.get("expires"), now)
+        _token_cache[self._username] = (str(token), expiry)
+        store_token(_TOKEN_NAMESPACE, self._username, str(token), expiry)
         return str(token)
 
     async def enrich(self, ioc: IOC, client: httpx.AsyncClient) -> EnrichmentResult | None:
@@ -140,6 +152,7 @@ class SpamhausPlugin(EnrichmentPlugin):
             # 403 on this API means the token expired; drop it so the next
             # attempt logs in again instead of reusing a dead token.
             _token_cache.pop(self._username, None)
+            clear_token(_TOKEN_NAMESPACE, self._username)
             report_plugin_failure(f"Spamhaus: authentication failed (HTTP {response.status_code})")
             return None
 
