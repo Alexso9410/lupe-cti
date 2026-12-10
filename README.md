@@ -110,6 +110,7 @@ Lupe CTI uses environment variables with the `LUPE_` prefix. You can set them in
 | `LUPE_MISP_KEY` | MISP API key | — |
 | `LUPE_VIRUSTOTAL_KEY` | VirusTotal API key | — |
 | `LUPE_ABUSEIPDB_KEY` | AbuseIPDB API key | — |
+| `LUPE_ABUSECH_KEY` | abuse.ch Auth-Key (MalwareBazaar, ThreatFox, URLhaus) | — |
 | `LUPE_SHODAN_KEY` | Shodan API key | — |
 | `LUPE_OTX_KEY` | AlienVault OTX key | — |
 | `LUPE_URLSCAN_KEY` | URLScan.io API key | — |
@@ -133,6 +134,7 @@ Lupe CTI stores its configuration in `~/.config/lupe/lupe.toml` (XDG-compliant).
 |---|---|---|
 | VirusTotal | Yes (limited) | [virustotal.com](https://www.virustotal.com/gui/join-us) |
 | AbuseIPDB | Yes | [abuseipdb.com](https://www.abuseipdb.com/register) |
+| abuse.ch (MalwareBazaar / ThreatFox / URLhaus) | Yes | [auth.abuse.ch](https://auth.abuse.ch/) |
 | Shodan | Yes (limited) | [shodan.io](https://account.shodan.io/register) |
 | OTX | Yes | [otx.alienvault.com](https://otx.alienvault.com/) |
 | URLScan | Yes | [urlscan.io](https://urlscan.io/user/signup/) |
@@ -146,6 +148,22 @@ Lupe CTI stores its configuration in `~/.config/lupe/lupe.toml` (XDG-compliant).
 | Anthropic | Paid | [console.anthropic.com](https://console.anthropic.com/) |
 | OpenRouter | Yes (limited) | [openrouter.ai](https://openrouter.ai/) |
 
+> **abuse.ch requires an Auth-Key since 30 June 2025.** One key covers MalwareBazaar, ThreatFox and URLhaus. Get it at [auth.abuse.ch](https://auth.abuse.ch/): sign in with GitHub or Google, connect at least one identity provider (a second one is recommended for recovery), then generate the Auth-Key from your profile. Without `LUPE_ABUSECH_KEY` those three plugins are not loaded at all — that is deliberate, because an unauthenticated request only returns `401 Unauthorized`.
+
+### Reading the output: failed source vs no data
+
+These two outcomes are different and the CLI now shows them apart:
+
+- **No data** — the source answered correctly and had nothing on this IOC. Nothing is printed; it is a legitimate result. A `404` counts here: it means the source does not know the indicator, not that the query was broken.
+- **Failed source** — the query itself failed (`401`, `403`, `429` rate limit, `5xx`, timeout, network error). The `lupe enrich` output prints an extra table listing each failed source, its HTTP status and the reason.
+
+If you see no findings at all, check that extra table before assuming the IOC is clean: a rejected or rate-limited query produces no data either, and previously looked identical to a negative answer. Rate limits to watch: VirusTotal's free tier allows roughly 4 requests per minute, and EmailRep returns `429` once its free quota is used.
+
+```bash
+# A rate-limited or unauthenticated run now explains itself
+lupe enrich d37df9377ef430c21a3693e0ca5015006d4deb479588c68bc93ced4f7c1c6c70
+```
+
 ## Plugins
 
 ### Built-in (Free, No Key Required)
@@ -154,9 +172,6 @@ Lupe CTI stores its configuration in `~/.config/lupe/lupe.toml` (XDG-compliant).
 |---|---|---|
 | Whois | IP, Domain | WHOIS registration data |
 | IPInfo | IP | Geolocation and ASN data |
-| ThreatFox | IP, Domain, URL | IOC sharing by abuse.ch |
-| URLhaus | URL, Domain | Malicious URL feed by abuse.ch |
-| MalwareBazaar | Hash | Malware sample database by abuse.ch |
 | PhoneStatic | Phone | Phone number formatting and carrier |
 | WhatsMyName | Username | Username enumeration across platforms |
 | IPQuery | IP | IP geolocation and threat data |
@@ -170,6 +185,9 @@ Lupe CTI stores its configuration in `~/.config/lupe/lupe.toml` (XDG-compliant).
 
 | Plugin | IOC Types | Env Var |
 |---|---|---|
+| MalwareBazaar | Hash | `LUPE_ABUSECH_KEY` |
+| ThreatFox | IP, Domain, URL, Hash | `LUPE_ABUSECH_KEY` |
+| URLhaus | URL, Domain, IP, Hash | `LUPE_ABUSECH_KEY` |
 | VirusTotal | IP, Domain, URL, Hash | `LUPE_VIRUSTOTAL_KEY` |
 | AbuseIPDB | IP | `LUPE_ABUSEIPDB_KEY` |
 | Shodan | IP | `LUPE_SHODAN_KEY` |

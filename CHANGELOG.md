@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Per-source failure reporting**: enrichment now distinguishes *the query failed* from *the source found nothing*. `lupe enrich` prints a second table listing each failed source with its HTTP status and reason (`401`/`403`/`429`/`5xx`, timeout, or exception). A `404` deliberately counts as *no data*: it means the source does not know the indicator, not that the query broke. Failure reasons are redacted, so URLs carrying API keys never reach the console or a log file.
+- **`LUPE_ABUSECH_KEY`**: new setting for the abuse.ch Auth-Key, shown by `lupe config show` and documented in `README.md`.
+- `run_enrichment_detailed()`, returning an `EnrichmentReport` with `results` and `failures`, plus the `SourceFailure` and `EnrichmentReport` models.
+
+### Changed
+
+- **MalwareBazaar, ThreatFox and URLhaus now require an abuse.ch Auth-Key.** abuse.ch made authentication mandatory on 2025-06-30; the plugins were still sending no credentials, so every request was answered with `401 Unauthorized`. They now send the `Auth-Key` header and are only loaded when `LUPE_ABUSECH_KEY` is configured. These three moved from *free, no key required* to *keyed*.
+
+### Fixed
+
+- Authentication and rate-limit failures were swallowed into `None`, making a dead or unauthenticated integration look identical to a clean result. A `429` from VirusTotal's free tier looked the same as "no detections".
+- API keys could reach logs and error messages through request URLs; failure reasons now redact any URL.
+
+### Compatibility
+
+- `run_enrichment(ioc, settings) -> list[EnrichmentResult]` keeps its exact signature and behaviour, so the CLI, the email analyzer and the Flet views are unaffected.
+- `lupe enrich --json` still emits a plain array of results.
+
 ## [1.0.0] - 2026-06-21
 
 ### Added
