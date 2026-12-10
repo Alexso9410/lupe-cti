@@ -97,6 +97,9 @@ class Settings(BaseSettings):
     anthropic_api_key: str | None = None
     openrouter_api_key: str | None = None
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    # Model id as listed by OpenRouter (e.g. "deepseek/deepseek-chat").
+    # OpenRouter retires model ids, so this must be configurable.
+    openrouter_model: str = "anthropic/claude-sonnet-4-20250514"
 
     # Gemini (Google AI Studio)
     gemini_api_key: str | None = None

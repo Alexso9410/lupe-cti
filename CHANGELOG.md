@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Per-source failure reporting**: enrichment now distinguishes *the query failed* from *the source found nothing*. `lupe enrich` prints a second table listing each failed source with its status and reason: `HTTP` rejections (`401`/`403`/`429`/`5xx`), transport failures (`ConnectTimeout`, `ConnectError`, DNS errors that never produce a response), and provider-level rejections returned inside a `200` (`success: false` plus the provider message). A `404` deliberately counts as *no data*: it means the source does not know the indicator, not that the query broke. Failure reasons are redacted, so URLs carrying API keys never reach the console or a log file.
 - **`LUPE_ABUSECH_KEY`**: new setting for the abuse.ch Auth-Key, shown by `lupe config show` and documented in `README.md`.
 - `run_enrichment_detailed()`, returning an `EnrichmentReport` with `results` and `failures`, plus the `SourceFailure` and `EnrichmentReport` models.
+- **`LUPE_OPENROUTER_MODEL`**: the OpenRouter model id is now configurable instead of hardcoded, and `openrouter` provider failures are logged with the HTTP status and the provider's own error message. A retired model id, or a key without access to that model, used to return an empty analysis with no explanation.
 
 ### Changed
 

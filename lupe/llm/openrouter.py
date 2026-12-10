@@ -31,7 +31,22 @@ class OpenRouterProvider(LLMProvider):
         self._api_key = settings.openrouter_api_key or ""
         enforce_safe_url(settings.openrouter_base_url)
         self._base_url = settings.openrouter_base_url.rstrip("/")
-        self._model = _DEFAULT_MODEL
+        self._model = settings.openrouter_model or _DEFAULT_MODEL
+
+    @staticmethod
+    def _error_detail(response: httpx.Response) -> str:
+        """Return the provider's error message without ever including the key."""
+        try:
+            body = response.json()
+        except ValueError:
+            return response.text[:200]
+        if isinstance(body, dict):
+            error = body.get("error")
+            if isinstance(error, dict):
+                return str(error.get("message") or error)[:200]
+            if error:
+                return str(error)[:200]
+        return str(body)[:200]
 
     async def generate(self, prompt: str, *, system: str | None = None) -> str:
         messages: list[dict[str, str]] = []
@@ -57,6 +72,12 @@ class OpenRouterProvider(LLMProvider):
             return ""
 
         if response.status_code != 200:
+            logger.warning(
+                "OpenRouter request failed (HTTP %s) for model %r: %s",
+                response.status_code,
+                self._model,
+                self._error_detail(response),
+            )
             return ""
 
         try:
@@ -87,6 +108,15 @@ class OpenRouterProvider(LLMProvider):
                 async with client.stream(
                     "POST", url, json=payload, headers=headers, timeout=120.0
                 ) as resp:
+                    if resp.status_code != 200:
+                        await resp.aread()
+                        logger.warning(
+                            "OpenRouter stream failed (HTTP %s) for model %r: %s",
+                            resp.status_code,
+                            self._model,
+                            self._error_detail(resp),
+                        )
+                        return
                     async for line in resp.aiter_lines():
                         if not line.startswith("data: "):
                             continue

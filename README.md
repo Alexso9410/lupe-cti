@@ -106,6 +106,7 @@ Lupe CTI uses environment variables with the `LUPE_` prefix. You can set them in
 | `LUPE_OPENAI_API_KEY` | OpenAI API key | — |
 | `LUPE_ANTHROPIC_API_KEY` | Anthropic API key | — |
 | `LUPE_OPENROUTER_API_KEY` | OpenRouter API key | — |
+| `LUPE_OPENROUTER_MODEL` | OpenRouter model id (e.g. `deepseek/deepseek-chat`) | `anthropic/claude-sonnet-4-20250514` |
 | `LUPE_MISP_URL` | MISP instance URL | — |
 | `LUPE_MISP_KEY` | MISP API key | — |
 | `LUPE_VIRUSTOTAL_KEY` | VirusTotal API key | — |
@@ -250,7 +251,7 @@ Lupe CTI supports multiple LLM providers for AI-powered threat analysis. Set `LU
 | `ollama` | Local analysis, air-gapped environments | Free | Install Ollama, pull a model |
 | `openai` | High-quality analysis | Paid | Set `LUPE_OPENAI_API_KEY` |
 | `anthropic` | Detailed reasoning | Paid | Set `LUPE_ANTHROPIC_API_KEY` |
-| `openrouter` | Access to many models | Freemium | Set `LUPE_OPENROUTER_API_KEY` |
+| `openrouter` | Access to many models with a single key | Freemium | Set `LUPE_OPENROUTER_API_KEY` and `LUPE_OPENROUTER_MODEL` |
 
 ```bash
 # Example: Use OpenAI for analysis
@@ -261,7 +262,15 @@ lupe enrich 8.8.8.8
 # Example: Use local Ollama (default)
 export LUPE_LLM_PROVIDER=ollama
 lupe enrich 8.8.8.8
+
+# Example: Use OpenRouter (pick a model your account can access)
+export LUPE_LLM_PROVIDER=openrouter
+export LUPE_OPENROUTER_API_KEY=sk-or-v1-...
+export LUPE_OPENROUTER_MODEL=deepseek/deepseek-chat
+lupe enrich 8.8.8.8
 ```
+
+> **OpenRouter model ids get retired.** `LUPE_OPENROUTER_MODEL` must name a model your account can access; browse them at [openrouter.ai/models](https://openrouter.ai/models). If a request fails, the provider logs the HTTP status and the message OpenRouter returned (for example `No endpoints found for model`) instead of silently returning an empty analysis. If you see no AI analysis, check `lupe config show` for the resolved provider and model, then the logs for an `OpenRouter request failed` warning.
 
 ## MISP Integration
 
