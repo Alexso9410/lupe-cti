@@ -41,6 +41,27 @@ class EnrichmentResult(BaseModel):
     enriched_at: datetime
 
 
+class SourceFailure(BaseModel):
+    """A threat-intel source whose query FAILED, as opposed to finding nothing.
+
+    Keeping this distinct from an empty result is what makes a broken or
+    unauthenticated integration visible instead of silent.
+    """
+
+    source: str
+    ioc_value: str
+    kind: str  # "http" | "exception"
+    reason: str
+    status_code: int | None = None
+
+
+class EnrichmentReport(BaseModel):
+    """Aggregated outcome of one enrichment run."""
+
+    results: list[EnrichmentResult]
+    failures: list[SourceFailure]
+
+
 class EmailHeaders(BaseModel):
     from_addr: str
     to_addr: list[str]

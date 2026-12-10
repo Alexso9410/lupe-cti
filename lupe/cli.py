@@ -17,10 +17,10 @@ from lupe.config import get_config_dir, get_settings
 from lupe.db import Database
 from lupe.email_analyzer import analyze_email
 from lupe.email_parser import parse_eml
-from lupe.enrichment import run_enrichment
+from lupe.enrichment import run_enrichment, run_enrichment_detailed
 from lupe.ioc_detect import detect_ioc
 from lupe.logging_config import setup_logging
-from lupe.models import IOC, EnrichmentResult, IOCType, Severity
+from lupe.models import IOC, EnrichmentResult, IOCType, Severity, SourceFailure
 from lupe.security.validation import validate_ioc_value
 
 if TYPE_CHECKING:
@@ -73,6 +73,7 @@ _SEVERITY_STYLE: dict[Severity, str] = {
 # Fields that hold API keys in Settings — used by config show/test
 _KEY_FIELDS: list[tuple[str, str]] = [
     ("abuseipdb_key", "LUPE_ABUSEIPDB_KEY"),
+    ("abusech_key", "LUPE_ABUSECH_KEY"),
     ("virustotal_key", "LUPE_VIRUSTOTAL_KEY"),
     ("shodan_key", "LUPE_SHODAN_KEY"),
     ("otx_key", "LUPE_OTX_KEY"),
@@ -147,6 +148,26 @@ def _build_table(results: list[EnrichmentResult]) -> Table:
     return table
 
 
+def _build_failure_table(failures: list[SourceFailure]) -> Table:
+    """Build the table of sources whose query failed."""
+    table = Table(
+        box=box.ROUNDED,
+        show_header=True,
+        header_style="bold yellow",
+        border_style="bright_black",
+        expand=False,
+    )
+    table.add_column("Source", style="bold white", min_width=12)
+    table.add_column("Status", min_width=8, justify="center")
+    table.add_column("Reason", min_width=30)
+
+    for failure in failures:
+        status = str(failure.status_code) if failure.status_code is not None else "-"
+        table.add_row(failure.source, status, failure.reason)
+
+    return table
+
+
 # ---------------------------------------------------------------------------
 # enrich subcommand
 # ---------------------------------------------------------------------------
@@ -197,10 +218,13 @@ def enrich(
         effective_settings = settings.model_copy(update={"ollama_model": model})
 
     try:
-        results = asyncio.run(run_enrichment(ioc, effective_settings))
+        report = asyncio.run(run_enrichment_detailed(ioc, effective_settings))
     except KeyboardInterrupt:
         err_console.print("\n[yellow]Interrupted.[/yellow]")
         raise typer.Exit(code=130)
+
+    results = report.results
+    failures = report.failures
 
     if output_json:
         output = [r.model_dump(mode="json") for r in results]
@@ -208,12 +232,25 @@ def enrich(
         return
 
     if not results:
-        console.print("[dim]No enrichment data found for this IOC.[/dim]\n")
+        if failures:
+            console.print("[yellow]No source returned data. These queries FAILED:[/yellow]\n")
+            console.print(_build_failure_table(failures))
+            console.print()
+        else:
+            console.print("[dim]No enrichment data found for this IOC.[/dim]\n")
         return
 
     table = _build_table(results)
     console.print(table)
     console.print()
+
+    if failures:
+        console.print(
+            f"[yellow]{len(failures)} source(s) failed — this is not the same as"
+            " 'no data':[/yellow]"
+        )
+        console.print(_build_failure_table(failures))
+        console.print()
 
     analysis_text: str | None = None
 

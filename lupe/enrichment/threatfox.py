@@ -19,13 +19,25 @@ class ThreatFoxPlugin(EnrichmentPlugin):
         IOCType.hash_sha256,
         IOCType.url,
     }
-    requires_api_key = False
+    requires_api_key = True
+
+    def __init__(self, api_key: str = "") -> None:
+        self._api_key = api_key
+
+    def _auth_headers(self) -> dict[str, str]:
+        """abuse.ch requires an Auth-Key header (mandatory since 2025-06-30)."""
+        return {"Auth-Key": self._api_key} if self._api_key else {}
 
     async def enrich(self, ioc: IOC, client: httpx.AsyncClient) -> EnrichmentResult | None:
         """Query ThreatFox for known malicious IOCs."""
         payload = {"query": "search_ioc", "search_term": ioc.value}
         try:
-            response = await client.post(_THREATFOX_URL, json=payload, timeout=15.0)
+            response = await client.post(
+                _THREATFOX_URL,
+                json=payload,
+                headers=self._auth_headers(),
+                timeout=15.0,
+            )
         except httpx.RequestError:
             return None
 

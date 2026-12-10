@@ -119,6 +119,10 @@ class Settings(BaseSettings):
 
     # Existing enrichment keys
     abuseipdb_key: str | None = None
+    # abuse.ch account key (https://auth.abuse.ch/). One key serves
+    # MalwareBazaar, ThreatFox and URLhaus. Required by abuse.ch since
+    # 2025-06-30; without it those APIs answer 401 Unauthorized.
+    abusech_key: str | None = None
     virustotal_key: str | None = None
     shodan_key: str | None = None
     otx_key: str | None = None
