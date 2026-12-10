@@ -120,8 +120,8 @@ Lupe CTI uses environment variables with the `LUPE_` prefix. You can set them in
 | `LUPE_IPQS_KEY` | IPQualityScore API key | — |
 | `LUPE_NUMVERIFY_KEY` | NumVerify API key | — |
 | `LUPE_SPAMHAUS_KEY` | Spamhaus pre-issued token (optional) | — |
-| `LUPE_SPAMHAUS_USERNAME` | Spamhaus portal username (exchanged for a 24h token) | — |
-| `LUPE_SPAMHAUS_PASSWORD` | Spamhaus portal password | — |
+| `LUPE_SPAMHAUS_USERNAME` | Spamhaus API profile username — may be auto-generated (e.g. `abc12345@123456`), not necessarily your account email | — |
+| `LUPE_SPAMHAUS_PASSWORD` | Password shown when that API profile was created | — |
 | `LUPE_HYBRID_ANALYSIS_KEY` | Hybrid Analysis API key | — |
 | `LUPE_CENSYS_ID` | Censys API ID | — |
 | `LUPE_CENSYS_SECRET` | Censys API secret | — |
