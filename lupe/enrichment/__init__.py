@@ -30,7 +30,9 @@ from lupe.enrichment.otx import OTXPlugin
 from lupe.enrichment.phishtank import PhishTankPlugin
 from lupe.enrichment.phonestatic import PhoneStaticPlugin
 from lupe.enrichment.pulsedive import PulsedivePlugin
+from lupe.enrichment.rdap import RDAPPlugin
 from lupe.enrichment.shodan import ShodanPlugin
+from lupe.enrichment.shodan_internetdb import ShodanInternetDBPlugin
 from lupe.enrichment.spamhaus import SpamhausPlugin
 from lupe.enrichment.threatfox import ThreatFoxPlugin
 from lupe.enrichment.urlhaus import URLhausPlugin
@@ -38,6 +40,7 @@ from lupe.enrichment.urlscan import URLScanPlugin
 from lupe.enrichment.virustotal import VirusTotalPlugin
 from lupe.enrichment.whats_my_name import WhatsMyNamePlugin
 from lupe.enrichment.whois_plugin import WhoisPlugin
+from lupe.enrichment.yaraify import YARAifyPlugin
 from lupe.models import IOC, EnrichmentReport, EnrichmentResult, SourceFailure
 
 logger = logging.getLogger(__name__)
@@ -107,6 +110,8 @@ def _build_plugins(settings: Settings) -> list[EnrichmentPlugin]:
         HolehePlugin(),
         BlocklistDePlugin(),
         CrtShPlugin(),
+        ShodanInternetDBPlugin(),
+        RDAPPlugin(),
     ]
 
     # abuse.ch services require an Auth-Key header. Without the key they are
@@ -117,6 +122,7 @@ def _build_plugins(settings: Settings) -> list[EnrichmentPlugin]:
                 MalwareBazaarPlugin(api_key=settings.abusech_key),
                 ThreatFoxPlugin(api_key=settings.abusech_key),
                 URLhausPlugin(api_key=settings.abusech_key),
+                YARAifyPlugin(api_key=settings.abusech_key),
             ]
         )
 

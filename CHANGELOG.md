@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **YARAify** plugin (hash) — YARA scan tasks and metadata for a sample, using the same abuse.ch Auth-Key as the other abuse.ch sources.
+- **Shodan InternetDB** plugin (IP) — open ports, CVEs, hostnames and tags. No API key required.
+- **RDAP** plugin (domain, IP) — machine-readable registration data over HTTPS, following the rdap.org bootstrap redirect. No API key required, and a more reliable replacement for the raw-socket whois lookup.
 - **Per-source failure reporting**: enrichment now distinguishes *the query failed* from *the source found nothing*. `lupe enrich` prints a second table listing each failed source with its status and reason: `HTTP` rejections (`401`/`403`/`429`/`5xx`), transport failures (`ConnectTimeout`, `ConnectError`, DNS errors that never produce a response), and provider-level rejections returned inside a `200` (`success: false` plus the provider message). A `404` deliberately counts as *no data*: it means the source does not know the indicator, not that the query broke. Failure reasons are redacted, so URLs carrying API keys never reach the console or a log file.
 - **`LUPE_ABUSECH_KEY`**: new setting for the abuse.ch Auth-Key, shown by `lupe config show` and documented in `README.md`.
 - `run_enrichment_detailed()`, returning an `EnrichmentReport` with `results` and `failures`, plus the `SourceFailure` and `EnrichmentReport` models.

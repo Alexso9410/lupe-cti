@@ -184,6 +184,8 @@ lupe enrich d37df9377ef430c21a3693e0ca5015006d4deb479588c68bc93ced4f7c1c6c70
 | Holehe | Email | Account discovery by email |
 | Blocklist.de | IP | Blocklist aggregation |
 | crt.sh | Domain | Certificate transparency (Sectigo) |
+| Shodan InternetDB | IP | Open ports, CVEs, hostnames and tags (no key) |
+| RDAP | Domain, IP | Registration data over HTTPS (replaces whois) |
 
 ### Keyed (API Key Required)
 
@@ -192,6 +194,7 @@ lupe enrich d37df9377ef430c21a3693e0ca5015006d4deb479588c68bc93ced4f7c1c6c70
 | MalwareBazaar | Hash | `LUPE_ABUSECH_KEY` |
 | ThreatFox | IP, Domain, URL, Hash | `LUPE_ABUSECH_KEY` |
 | URLhaus | URL, Domain, IP, Hash | `LUPE_ABUSECH_KEY` |
+| YARAify | Hash | `LUPE_ABUSECH_KEY` |
 | VirusTotal | IP, Domain, URL, Hash | `LUPE_VIRUSTOTAL_KEY` |
 | AbuseIPDB | IP | `LUPE_ABUSEIPDB_KEY` |
 | Shodan | IP | `LUPE_SHODAN_KEY` |
