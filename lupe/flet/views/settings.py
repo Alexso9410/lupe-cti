@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 
 import flet as ft
@@ -67,6 +68,19 @@ FIELDS: list[tuple[str, str, bool]] = [
     ("censys_secret", "Censys Secret", True),
     ("hybrid_analysis_key", "Hybrid Analysis Key", True),
 ]
+
+
+async def open_signup_url(page: ft.Page, provider: str) -> None:
+    """Open a provider's signup page in the user's browser.
+
+    ``Page.launch_url`` is a coroutine: calling it without awaiting silently did
+    nothing, so the button looked dead. It is deprecated in favour of
+    ``UrlLauncher`` from Flet 0.90 onward; migrate then, with a GUI run.
+    """
+    url = SIGNUP_URLS.get(provider, "")
+    if not url:
+        return
+    await page.launch_url(url)
 
 
 def _get_config_path() -> str:
@@ -220,11 +234,9 @@ def build_settings_view(page: ft.Page) -> ft.Control:
     # Track input controls by key
     inputs: dict[str, ft.TextField] = {}
 
-    def on_signup_click(e: ft.ControlEvent, provider: str) -> None:
-        """Open signup URL in browser."""
-        url = SIGNUP_URLS.get(provider, "")
-        if url:
-            page.launch_url(url)
+    async def on_signup_click(e: object, provider: str) -> None:
+        """Open the provider's signup page in the browser."""
+        await open_signup_url(page, provider)
 
     def on_save_click() -> None:
         """Save all settings."""
@@ -290,7 +302,7 @@ def build_settings_view(page: ft.Page) -> ft.Control:
                     tooltip=f"Get a key: {SIGNUP_URLS[base_name]}",
                     icon_color=CYAN,
                     icon_size=18,
-                    on_click=lambda e, p=base_name: on_signup_click(e, p),
+                    on_click=functools.partial(on_signup_click, provider=base_name),
                 )
             )
 

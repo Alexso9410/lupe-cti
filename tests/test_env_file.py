@@ -221,6 +221,29 @@ class TestDesktopPanel:
 
         assert before == after, f"save_settings touched the repository: {after - before}"
 
+    def test_open_signup_url_awaits_the_launcher(self):
+        """Regression: launch_url is a coroutine, so an un-awaited call did nothing."""
+        import asyncio
+        import inspect
+
+        from lupe.flet.views.settings import SIGNUP_URLS, open_signup_url
+
+        class FakePage:
+            def __init__(self) -> None:
+                self.opened: list[str] = []
+
+            async def launch_url(self, url: str) -> None:
+                self.opened.append(url)
+
+        assert inspect.iscoroutinefunction(open_signup_url)
+
+        page = FakePage()
+        asyncio.run(open_signup_url(page, "abusech"))
+        assert page.opened == [SIGNUP_URLS["abusech"]]
+
+        asyncio.run(open_signup_url(page, "no-such-provider"))
+        assert len(page.opened) == 1, "an unknown provider must launch nothing"
+
     def test_default_env_path_is_under_the_project_or_home(self):
         path = default_env_path()
         assert path.name == ".env"
