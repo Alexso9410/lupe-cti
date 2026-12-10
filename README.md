@@ -315,6 +315,16 @@ Lupe CTI processes untrusted network data (IOC values, API responses) and handle
 - Pre-commit hooks: gitleaks (secrets), ruff (lint/format), bandit (security)
 - CI pipeline: bandit, pip-audit, mypy, CodeQL analysis
 
+### Credential storage
+
+API keys have exactly one store: the environment or `.env`. Nothing is duplicated into a second file, because two copies widen the attack surface and let a stale value win silently.
+
+- The desktop Settings panel writes to `.env` atomically (temporary file plus `os.replace`) and preserves every unrelated line and comment. A blank form field never deletes a stored key.
+- Before each write a timestamped backup is kept, and the file is restricted to `0600` where the platform supports it. Only variable names are ever logged, never values.
+- The panel never displays a stored secret back: `load_settings()` returns secret fields empty. To see *which* keys are configured, use `lupe config show` or `configured_fields()` in the app.
+- `lupe.toml` is no longer used for secrets. If you have one from an older version, its keys are ignored; move them into `.env`.
+- If you installed Lupe from a wheel while developing, run `pip install -e .` so the app runs the code in your working copy instead of a stale copy in `site-packages`.
+
 ### Reporting Vulnerabilities
 
 Please report security vulnerabilities via [GitHub Security Advisories](https://github.com/Alexso9410/lupe-cti/security/advisories/new). Do **not** open a public issue for security reports.

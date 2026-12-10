@@ -72,105 +72,126 @@ class TestSettingsValidation:
 
 
 class TestSettingsPersistence:
-    """Tests for saving and loading settings to/from TOML file."""
+    """Settings persist to .env — the single store for credentials.
 
-    def test_save_creates_config_file(self, tmp_path, monkeypatch):
-        """save_settings creates a TOML file at the expected path."""
+    Secrets used to go to lupe.toml, which nothing read. These tests pin the new
+    contract: writes go to .env, blank fields never erase a key, and load never
+    hands a secret back to the UI.
+    """
+
+    @pytest.fixture
+    def env_path(self, tmp_path, monkeypatch):
+        path = tmp_path / "nested" / "dir" / ".env"
+        monkeypatch.setattr("lupe.env_file.default_env_path", lambda: path)
+        return path
+
+    def test_save_writes_an_env_file(self, env_path):
         from lupe.flet.views.settings import save_settings
 
-        monkeypatch.setattr(
-            "lupe.flet.views.settings._get_config_path", lambda: str(tmp_path / "lupe.toml")
-        )
-        settings = {
-            "llm_provider": "openai",
-            "openai_key": "sk-test123",
-        }
-        save_settings(settings)
+        save_settings({"llm_provider": "openai", "openai_key": "sk-test123"})
 
-        config_path = tmp_path / "lupe.toml"
-        assert config_path.exists()
+        text = env_path.read_text(encoding="utf-8")
+        assert "LUPE_LLM_PROVIDER=openai" in text
+        assert "LUPE_OPENAI_API_KEY=sk-test123" in text
 
-    def test_save_creates_parent_dirs(self, tmp_path, monkeypatch):
-        """save_settings creates parent directories if they don't exist."""
+    def test_save_creates_parent_dirs(self, env_path):
         from lupe.flet.views.settings import save_settings
 
-        config_path = tmp_path / "nested" / "dir" / "lupe.toml"
-        monkeypatch.setattr("lupe.flet.views.settings._get_config_path", lambda: str(config_path))
-        save_settings({"test": "value"})
+        save_settings({"llm_provider": "openai"})
 
-        assert config_path.exists()
+        assert env_path.exists()
 
-    def test_save_file_permissions_unix(self, tmp_path, monkeypatch):
-        """On Unix, config file gets 600 permissions."""
+    def test_save_no_longer_writes_a_toml_file(self, env_path, tmp_path):
+        from lupe.flet.views.settings import save_settings
+
+        save_settings({"llm_provider": "openai"})
+
+        assert list(tmp_path.rglob("lupe.toml")) == []
+
+    def test_save_file_permissions_unix(self, env_path):
         from lupe.flet.views.settings import save_settings
 
         if sys.platform == "win32":
             pytest.skip("chmod 600 not applicable on Windows")
 
-        monkeypatch.setattr(
-            "lupe.flet.views.settings._get_config_path", lambda: str(tmp_path / "lupe.toml")
-        )
-        save_settings({"test": "value"})
+        save_settings({"llm_provider": "openai"})
 
-        mode = (tmp_path / "lupe.toml").stat().st_mode & 0o777
-        assert mode == 0o600
+        assert env_path.stat().st_mode & 0o777 == 0o600
 
-    def test_save_no_crash_on_windows(self, tmp_path, monkeypatch):
-        """On Windows, save doesn't crash (chmod gracefully skipped)."""
+    def test_save_no_crash_on_windows(self, env_path):
         from lupe.flet.views.settings import save_settings
 
-        monkeypatch.setattr(
-            "lupe.flet.views.settings._get_config_path", lambda: str(tmp_path / "lupe.toml")
-        )
-        # Should not raise on any platform
+        # Must not raise on any platform.
+        save_settings({"llm_provider": "openai"})
+        assert env_path.exists()
+
+    def test_save_ignores_unknown_fields(self, env_path):
+        from lupe.flet.views.settings import save_settings
+
         save_settings({"test": "value"})
-        assert (tmp_path / "lupe.toml").exists()
 
-    def test_load_populates_settings(self, tmp_path, monkeypatch):
-        """load_settings reads values from TOML file."""
+        assert not env_path.exists() or "test=" not in env_path.read_text(encoding="utf-8")
 
-        from lupe.flet.views.settings import load_settings
+    def test_blank_field_never_erases_a_stored_secret(self, env_path):
+        from lupe.flet.views.settings import save_settings
 
-        config_path = tmp_path / "lupe.toml"
-        config_path.write_text(
-            'llm_provider = "openai"\nopenai_key = "sk-test123"\n',
-            encoding="utf-8",
+        env_path.parent.mkdir(parents=True, exist_ok=True)
+        env_path.write_text("LUPE_OPENAI_API_KEY=existing-key\n", encoding="utf-8")
+
+        save_settings({"openai_key": ""})
+
+        assert "existing-key" in env_path.read_text(encoding="utf-8")
+
+    def test_load_returns_non_secret_values_only(self, monkeypatch):
+        from lupe.config import Settings
+        from lupe.flet.views import settings as view
+
+        monkeypatch.setattr(
+            "lupe.config.get_settings",
+            lambda: Settings(
+                llm_provider="openai",
+                openai_api_key="sk-should-never-be-returned",
+                ollama_base_url="http://localhost:11434",
+            ),
         )
-        monkeypatch.setattr("lupe.flet.views.settings._get_config_path", lambda: str(config_path))
 
-        loaded = load_settings()
+        loaded = view.load_settings()
+
         assert loaded["llm_provider"] == "openai"
-        assert loaded["openai_key"] == "sk-test123"
+        assert loaded["ollama_url"] == "http://localhost:11434"
+        assert "openai_key" not in loaded
+        assert "sk-should-never-be-returned" not in str(loaded)
 
-    def test_load_returns_empty_when_no_file(self, tmp_path, monkeypatch):
-        """load_settings returns empty dict when config file doesn't exist."""
-        from lupe.flet.views.settings import load_settings
+    def test_roundtrip_never_returns_the_secret(self, env_path, monkeypatch):
+        """A saved key lands in .env but is never handed back for display."""
+        from lupe.config import Settings
+        from lupe.flet.views import settings as view
 
-        monkeypatch.setattr(
-            "lupe.flet.views.settings._get_config_path",
-            lambda: str(tmp_path / "nonexistent.toml"),
-        )
-
-        loaded = load_settings()
-        assert loaded == {}
-
-    def test_roundtrip_save_load(self, tmp_path, monkeypatch):
-        """Settings survive a save→load roundtrip."""
-        from lupe.flet.views.settings import load_settings, save_settings
+        view.save_settings({"anthropic_key": "sk-ant-test123"})
 
         monkeypatch.setattr(
-            "lupe.flet.views.settings._get_config_path", lambda: str(tmp_path / "lupe.toml")
+            "lupe.config.get_settings",
+            lambda: Settings(anthropic_api_key="sk-ant-test123"),
         )
-        original = {
-            "llm_provider": "anthropic",
-            "anthropic_key": "sk-ant-test123",
-            "ollama_url": "http://localhost:11434",
-        }
-        save_settings(original)
-        loaded = load_settings()
+        loaded = view.load_settings()
 
-        assert loaded["llm_provider"] == original["llm_provider"]
-        assert loaded["anthropic_key"] == original["anthropic_key"]
+        assert "LUPE_ANTHROPIC_API_KEY=sk-ant-test123" in env_path.read_text(encoding="utf-8")
+        assert "anthropic_key" not in loaded
+
+    def test_configured_fields_report_names_only(self, monkeypatch):
+        from lupe.config import Settings
+        from lupe.flet.views import settings as view
+
+        monkeypatch.setattr(
+            "lupe.config.get_settings",
+            lambda: Settings(virustotal_key="vt-secret", shodan_key=None),
+        )
+
+        configured = view.configured_fields()
+
+        assert "virustotal_key" in configured
+        assert "shodan_key" not in configured
+        assert all("secret" not in value for value in configured)
 
 
 class TestSignupUrls:

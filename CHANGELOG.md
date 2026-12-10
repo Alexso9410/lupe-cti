@@ -29,6 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Authentication and rate-limit failures were swallowed into `None`, making a dead or unauthenticated integration look identical to a clean result. A `429` from VirusTotal's free tier looked the same as "no detections".
 - API keys could reach logs and error messages through request URLs; failure reasons now redact any URL.
 
+### Security
+
+- **Credentials have a single store.** The desktop Settings panel used to write API keys to `lupe.toml`, a file nothing in the application reads: the panel appeared to save keys that the enrichment pipeline never saw. It now merges them into `.env` (or the environment), which is what `Settings` actually loads. No secret is duplicated into a second file.
+- **Atomic, backed-up, permission-restricted writes.** The credential file is written through a temporary file plus `os.replace`, so an interruption cannot truncate it; unrelated lines and comments are preserved, a blank form field never erases a stored key, a timestamped backup is kept, and the file is set to `0600` where the platform supports it. Only variable *names* are ever logged.
+- **Stored secrets are no longer displayed.** `load_settings()` returns secret fields empty, so the desktop app cannot show a stored credential on screen (or into a screenshot or crash report). `configured_fields()` reports only *which* fields are set.
+- The desktop Settings panel now exposes `abusech_key`, `spamhaus_key`, `phishtank_key`, `pulsedive_key`, `googlesb_key`, `emailrep_key` and `openrouter_model`; every field maps explicitly to a `LUPE_*` variable, and a test enforces that mapping.
+
 ### Compatibility
 
 - `run_enrichment(ioc, settings) -> list[EnrichmentResult]` keeps its exact signature and behaviour, so the CLI, the email analyzer and the Flet views are unaffected.
