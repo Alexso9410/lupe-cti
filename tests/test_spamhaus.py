@@ -17,9 +17,36 @@ from lupe.enrichment.spamhaus import SpamhausPlugin, clear_token_cache
 from lupe.models import IOC, IOCType, Severity
 
 _LOGIN = "https://api.spamhaus.org/api/v1/login"
-_LOOKUP = "https://api.spamhaus.org/api/intel/v1/byobject/cidr/ALL/listed/live/1.2.3.4"
+_LOOKUP = "https://api.spamhaus.org/api/intel/v1/byobject/cidr/ALL/listed/history/1.2.3.4"
 
-_LISTED = {"cidr": "1.2.3.0/24", "dataset": "XBL"}
+# valid_until far in the future: the listing is still active.
+_LISTED = {
+    "code": 200,
+    "results": [
+        {
+            "dataset": "XBL",
+            "botname": "testbot",
+            "listed": 1700000000,
+            "valid_until": 4102444800,
+            "asn": "12345",
+            "cc": "DE",
+        }
+    ],
+}
+
+# valid_until in the past: a historical listing only.
+_EXPIRED = {
+    "code": 200,
+    "results": [
+        {
+            "dataset": "XBL",
+            "listed": 1700000000,
+            "valid_until": 1700003600,
+            "asn": "12345",
+            "cc": "DE",
+        }
+    ],
+}
 
 
 @pytest.fixture(autouse=True)
@@ -49,8 +76,25 @@ class TestAuthentication:
 
         assert result is not None
         assert result.severity == Severity.high
+        assert "VIGENTE" in result.summary
+        assert "testbot" in result.summary
         assert login.called
         assert lookup.calls.last.request.headers["Authorization"] == "Bearer jwt-token"
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_expired_listing_is_medium_severity(self):
+        respx.post(_LOGIN).mock(return_value=httpx.Response(200, json={"token": "t"}))
+        respx.get(url__startswith="https://api.spamhaus.org/api/intel/").mock(
+            return_value=httpx.Response(200, json=_EXPIRED)
+        )
+
+        async with httpx.AsyncClient() as client:
+            result = await _plugin().enrich(IOC(type=IOCType.ipv4, value="1.2.3.4"), client)
+
+        assert result is not None
+        assert result.severity == Severity.medium
+        assert "VIGENTE" not in result.summary
 
     @respx.mock
     @pytest.mark.asyncio

@@ -128,7 +128,7 @@ class SpamhausPlugin(EnrichmentPlugin):
         if token is None:
             return None
 
-        url = f"{_LOOKUP_BASE}/{self._dataset}/listed/live/{ioc.value}"
+        url = f"{_LOOKUP_BASE}/{self._dataset}/listed/history/{ioc.value}"
         try:
             response = await client.get(
                 url, headers={"Authorization": f"Bearer {token}"}, timeout=15.0
@@ -162,29 +162,47 @@ class SpamhausPlugin(EnrichmentPlugin):
         if not data:
             return None
 
-        if isinstance(data, list):
-            entries = [item for item in data if isinstance(item, dict)]
-            datasets = [str(item.get("dataset", "?")) for item in entries]
-        else:
-            entries = [data]
-            datasets = [str(data.get("dataset", "?"))]
+        results = data.get("results") if isinstance(data, dict) else None
+        if not results:
+            return None
 
+        entries = [item for item in results if isinstance(item, dict)]
         if not entries:
             return None
 
-        listed = any(str(item.get("dataset", "")).upper() not in ("", "NONE") for item in entries)
-        if not listed:
-            return None
+        first = entries[0]
+        datasets = sorted({str(item.get("dataset", "?")) for item in entries})
+        now = time.time()
+        active = [
+            item
+            for item in entries
+            if isinstance(item.get("valid_until"), int | float) and float(item["valid_until"]) > now
+        ]
 
-        summary = f"Spamhaus: listado en {', '.join(sorted(set(datasets)))[:60]}"
-        if subnet := (entries[0].get("cidr") if isinstance(entries[0], dict) else None):
-            summary += f" | bloque={subnet}"
+        def _date(value: object) -> str:
+            if isinstance(value, int | float) and value > 0:
+                return datetime.fromtimestamp(float(value), tz=timezone.utc).strftime("%Y-%m-%d")
+            return "?"
+
+        parts: list[str] = [f"listado en {', '.join(datasets)}"]
+        if active:
+            parts.append("VIGENTE")
+        if botnet := first.get("botname"):
+            parts.append(f"botnet={botnet}")
+        if listed := first.get("listed"):
+            parts.append(f"visto={_date(listed)}")
+        if valid_until := first.get("valid_until"):
+            parts.append(f"valido_hasta={_date(valid_until)}")
+        if asn := first.get("asn"):
+            parts.append(f"ASN={asn}")
+        if cc := first.get("cc"):
+            parts.append(f"pais={cc}")
 
         return EnrichmentResult(
             source=self.name,
             ioc_value=ioc.value,
-            severity=Severity.high,
-            summary=summary,
+            severity=Severity.high if active else Severity.medium,
+            summary="Spamhaus: " + " | ".join(parts),
             raw_data={"entries": entries[:5], "dataset": self._dataset},
             enriched_at=datetime.now(tz=timezone.utc),
         )

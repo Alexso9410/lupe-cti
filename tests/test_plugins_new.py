@@ -129,9 +129,22 @@ class TestSpamhausPlugin:
         plugin = SpamhausPlugin(api_key="test-key")
 
         respx.get(
-            "https://api.spamhaus.org/api/intel/v1/byobject/cidr/ALL/listed/live/1.2.3.4"
+            "https://api.spamhaus.org/api/intel/v1/byobject/cidr/ALL/listed/history/1.2.3.4"
         ).mock(
-            return_value=httpx.Response(200, json={"cidr": "1.2.3.0/24", "dataset": "XBL"})
+            return_value=httpx.Response(
+                200,
+                json={
+                    "code": 200,
+                    "results": [
+                        {
+                            "dataset": "XBL",
+                            "botname": "mirai",
+                            "listed": 1700000000,
+                            "valid_until": 4102444800,
+                        }
+                    ],
+                },
+            )
         )
 
         ioc = IOC(type=IOCType.ipv4, value="1.2.3.4")
@@ -150,7 +163,7 @@ class TestSpamhausPlugin:
         plugin = SpamhausPlugin(api_key="test-key")
 
         respx.get(
-            "https://api.spamhaus.org/api/intel/v1/byobject/cidr/ALL/listed/live/8.8.8.8"
+            "https://api.spamhaus.org/api/intel/v1/byobject/cidr/ALL/listed/history/8.8.8.8"
         ).mock(return_value=httpx.Response(404))
 
         ioc = IOC(type=IOCType.ipv4, value="8.8.8.8")
@@ -167,7 +180,7 @@ class TestSpamhausPlugin:
         plugin = SpamhausPlugin(api_key="bad-key")
 
         respx.get(
-            "https://api.spamhaus.org/api/intel/v1/byobject/cidr/ALL/listed/live/1.2.3.4"
+            "https://api.spamhaus.org/api/intel/v1/byobject/cidr/ALL/listed/history/1.2.3.4"
         ).mock(return_value=httpx.Response(401))
 
         ioc = IOC(type=IOCType.ipv4, value="1.2.3.4")
@@ -278,42 +291,62 @@ class TestHybridAnalysisPlugin:
         plugin = HybridAnalysisPlugin(api_key="test")
         assert plugin.name == "hybrid_analysis"
 
-    def test_supports_hashes_and_urls(self):
+    def test_supports_sha256_only(self):
+        """The overview endpoint is keyed by SHA256; do not claim other types."""
         from lupe.enrichment.hybrid_analysis import HybridAnalysisPlugin
 
         plugin = HybridAnalysisPlugin(api_key="test")
         assert plugin.supports(IOCType.hash_sha256)
-        assert plugin.supports(IOCType.url)
+        assert not plugin.supports(IOCType.url)
+        assert not plugin.supports(IOCType.hash_md5)
         assert not plugin.supports(IOCType.ipv4)
 
     @respx.mock
     @pytest.mark.asyncio
-    async def test_enrich_hash(self):
+    async def test_enrich_sha256(self):
         from lupe.enrichment.hybrid_analysis import HybridAnalysisPlugin
 
         plugin = HybridAnalysisPlugin(api_key="test-key")
+        sha = "d37df9377ef430c21a3693e0ca5015006d4deb479588c68bc93ced4f7c1c6c70"
 
-        respx.post("https://www.hybrid-analysis.com/api/v2/search/hash").mock(
+        route = respx.get(f"https://hybrid-analysis.com/api/v2/overview/{sha}").mock(
             return_value=httpx.Response(
                 200,
-                json=[
-                    {
-                        "verdict": "malicious",
-                        "threat_score": 85,
-                        "type_description": "PE32 executable",
-                        "environment_description": "Windows 10 64-bit",
-                    }
-                ],
+                json={
+                    "verdict": "malicious",
+                    "vx_family": "Linux.Mirai.Generic",
+                    "multiscan_result": 81,
+                    "type_short": ["elf", "executable"],
+                },
             )
         )
 
-        ioc = IOC(type=IOCType.hash_sha256, value="abc123" * 11)
         async with httpx.AsyncClient() as client:
-            result = await plugin.enrich(ioc, client)
+            result = await plugin.enrich(IOC(type=IOCType.hash_sha256, value=sha), client)
 
         assert result is not None
         assert result.source == "hybrid_analysis"
         assert "malicious" in result.summary.lower()
+        assert "Linux.Mirai.Generic" in result.summary
+        # The API rejects requests without this header.
+        assert route.calls.last.request.headers["User-Agent"] == "Falcon Sandbox"
+        assert route.calls.last.request.headers["api-key"] == "test-key"
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_retired_endpoint_410_returns_none(self):
+        """A future retirement must be reported, not mistaken for 'no data'."""
+        from lupe.enrichment.hybrid_analysis import HybridAnalysisPlugin
+
+        plugin = HybridAnalysisPlugin(api_key="test-key")
+        respx.get(url__startswith="https://hybrid-analysis.com/api/v2/overview/").mock(
+            return_value=httpx.Response(410, json={"message": "deprecated"})
+        )
+
+        async with httpx.AsyncClient() as client:
+            result = await plugin.enrich(IOC(type=IOCType.hash_sha256, value="a" * 64), client)
+
+        assert result is None
 
     @respx.mock
     @pytest.mark.asyncio
@@ -321,14 +354,12 @@ class TestHybridAnalysisPlugin:
         from lupe.enrichment.hybrid_analysis import HybridAnalysisPlugin
 
         plugin = HybridAnalysisPlugin(api_key="test-key")
-
-        respx.post("https://www.hybrid-analysis.com/api/v2/search/hash").mock(
+        respx.get(url__startswith="https://hybrid-analysis.com/api/v2/overview/").mock(
             return_value=httpx.Response(429)
         )
 
-        ioc = IOC(type=IOCType.hash_sha256, value="abc123" * 11)
         async with httpx.AsyncClient() as client:
-            result = await plugin.enrich(ioc, client)
+            result = await plugin.enrich(IOC(type=IOCType.hash_sha256, value="a" * 64), client)
 
         assert result is None
 
@@ -338,14 +369,27 @@ class TestHybridAnalysisPlugin:
         from lupe.enrichment.hybrid_analysis import HybridAnalysisPlugin
 
         plugin = HybridAnalysisPlugin(api_key="bad-key")
-
-        respx.post("https://www.hybrid-analysis.com/api/v2/search/hash").mock(
+        respx.get(url__startswith="https://hybrid-analysis.com/api/v2/overview/").mock(
             return_value=httpx.Response(401)
         )
 
-        ioc = IOC(type=IOCType.hash_sha256, value="abc123" * 11)
         async with httpx.AsyncClient() as client:
-            result = await plugin.enrich(ioc, client)
+            result = await plugin.enrich(IOC(type=IOCType.hash_sha256, value="a" * 64), client)
+
+        assert result is None
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_unknown_hash_404_returns_none(self):
+        from lupe.enrichment.hybrid_analysis import HybridAnalysisPlugin
+
+        plugin = HybridAnalysisPlugin(api_key="test-key")
+        respx.get(url__startswith="https://hybrid-analysis.com/api/v2/overview/").mock(
+            return_value=httpx.Response(404)
+        )
+
+        async with httpx.AsyncClient() as client:
+            result = await plugin.enrich(IOC(type=IOCType.hash_sha256, value="a" * 64), client)
 
         assert result is None
 

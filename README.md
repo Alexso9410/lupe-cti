@@ -211,7 +211,7 @@ lupe enrich d37df9377ef430c21a3693e0ca5015006d4deb479588c68bc93ced4f7c1c6c70
 | PhishTank | URL | `LUPE_PHISHTANK_KEY` |
 | Pulsedive | IP, Domain, URL | `LUPE_PULSEDIVE_KEY` |
 | Spamhaus | IP | `LUPE_SPAMHAUS_USERNAME` + `LUPE_SPAMHAUS_PASSWORD`, or `LUPE_SPAMHAUS_KEY` |
-| Hybrid Analysis | Hash, URL | `LUPE_HYBRID_ANALYSIS_KEY` |
+| Hybrid Analysis | Hash (SHA256) | `LUPE_HYBRID_ANALYSIS_KEY` |
 | Censys | IP, Domain, Hash | `LUPE_CENSYS_ID` + `LUPE_CENSYS_SECRET` |
 
 ### Adding a Custom Plugin
