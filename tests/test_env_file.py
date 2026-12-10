@@ -202,6 +202,25 @@ class TestDesktopPanel:
         for field, env_var in FIELD_ENV_VARS.items():
             assert env_var.startswith("LUPE_"), f"{field} -> {env_var}"
 
+    def test_save_never_writes_into_the_repository(self):
+        """Regression guard for an incident: a GUI-triggered save wrote real files.
+
+        The autouse conftest fixture must capture every credential write, so no
+        test can create backups or modify credentials inside the repository.
+        """
+        from lupe.env_file import default_env_path
+        from lupe.flet.views.settings import save_settings
+
+        repo_root = Path(__file__).resolve().parent.parent
+        target = default_env_path()
+        assert repo_root not in target.parents, f"write target is inside the repo: {target}"
+
+        before = {p.name for p in repo_root.glob(".env*")}
+        save_settings({"llm_provider": "openai"})
+        after = {p.name for p in repo_root.glob(".env*")}
+
+        assert before == after, f"save_settings touched the repository: {after - before}"
+
     def test_default_env_path_is_under_the_project_or_home(self):
         path = default_env_path()
         assert path.name == ".env"
