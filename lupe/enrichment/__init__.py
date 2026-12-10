@@ -3,12 +3,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from typing import Any
 
 import httpx
 
 from lupe.config import Settings
 from lupe.enrichment.abuseipdb import AbuseIPDBPlugin
-from lupe.enrichment.base import EnrichmentPlugin
+from lupe.enrichment.base import EnrichmentPlugin, _plugin_failure_sink
 from lupe.enrichment.blocklist_de import BlocklistDePlugin
 from lupe.enrichment.censys import CensysPlugin
 from lupe.enrichment.certsh import CertShPlugin
@@ -51,6 +52,46 @@ _RE_URL = re.compile(r"https?://\S+")
 def _safe_reason(text: str, limit: int = 300) -> str:
     """Return an error message with any URL stripped."""
     return _RE_URL.sub("<url redacted>", text)[:limit]
+
+
+class _RecordingClient(httpx.AsyncClient):
+    """AsyncClient that records transport errors.
+
+    Plugins catch ``httpx.RequestError`` and return None. A DNS or connection
+    failure produces no response at all, so a response hook cannot observe it;
+    intercepting ``send`` is what makes such a failure visible.
+    """
+
+    def __init__(self, *args: Any, transport_errors: list[Exception], **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._transport_errors = transport_errors
+
+    async def send(self, request: httpx.Request, **kwargs: Any) -> httpx.Response:
+        try:
+            return await super().send(request, **kwargs)
+        except httpx.RequestError as exc:
+            self._transport_errors.append(exc)
+            raise
+
+
+def _make_client(
+    transport_errors: list[Exception], response_errors: list[httpx.Response]
+) -> httpx.AsyncClient:
+    """Build the per-plugin client used for a single enrichment attempt."""
+
+    async def _record_http_error(response: httpx.Response) -> None:
+        """Observe HTTP errors without editing every plugin.
+
+        404 is excluded on purpose: for an indicator lookup it means the source
+        does not know this IOC, which is "no data", not a failure.
+        """
+        if response.status_code >= 400 and response.status_code != 404:
+            response_errors.append(response)
+
+    return _RecordingClient(
+        event_hooks={"response": [_record_http_error]},
+        transport_errors=transport_errors,
+    )
 
 
 def _build_plugins(settings: Settings) -> list[EnrichmentPlugin]:
@@ -153,47 +194,64 @@ async def run_enrichment_detailed(ioc: IOC, settings: Settings) -> EnrichmentRep
         plugin: EnrichmentPlugin,
     ) -> tuple[EnrichmentResult | None, SourceFailure | None]:
         async with semaphore:
-            errors: list[httpx.Response] = []
+            transport_errors: list[Exception] = []
+            response_errors: list[httpx.Response] = []
+            api_failures: list[str] = []
 
-            async def _record_error(response: httpx.Response) -> None:
-                """Observe HTTP errors without editing every plugin (per-plugin client).
-
-                404 is excluded on purpose: for an indicator lookup it means the
-                source does not know this IOC, which is "no data", not a failure.
-                """
-                if response.status_code >= 400 and response.status_code != 404:
-                    errors.append(response)
-
-            client = httpx.AsyncClient(event_hooks={"response": [_record_error]})
-            async with client:
-                try:
-                    result = await plugin.enrich(ioc, client)
-                except Exception as exc:
-                    logger.warning(
-                        "Plugin %s raised %s for IOC %r: %s",
-                        plugin.name,
-                        type(exc).__name__,
-                        ioc.value,
-                        exc,
-                    )
-                    return None, SourceFailure(
-                        source=plugin.name,
-                        ioc_value=ioc.value,
-                        kind="exception",
-                        reason=_safe_reason(f"{type(exc).__name__}: {exc}"),
-                    )
+            token = _plugin_failure_sink.set(api_failures)
+            client = _make_client(transport_errors, response_errors)
+            try:
+                async with client:
+                    try:
+                        result = await plugin.enrich(ioc, client)
+                    except Exception as exc:
+                        logger.warning(
+                            "Plugin %s raised %s for IOC %r: %s",
+                            plugin.name,
+                            type(exc).__name__,
+                            ioc.value,
+                            exc,
+                        )
+                        return None, SourceFailure(
+                            source=plugin.name,
+                            ioc_value=ioc.value,
+                            kind="exception",
+                            reason=_safe_reason(f"{type(exc).__name__}: {exc}"),
+                        )
+            finally:
+                _plugin_failure_sink.reset(token)
 
             if result is not None:
                 return result, None
 
-            if errors:
-                last = errors[-1]
+            # A transport error never produces a response, so it is checked first.
+            if transport_errors:
+                transport_exc = transport_errors[-1]
+                return None, SourceFailure(
+                    source=plugin.name,
+                    ioc_value=ioc.value,
+                    kind="transport",
+                    reason=_safe_reason(f"{type(transport_exc).__name__}: {transport_exc}"),
+                )
+
+            if response_errors:
+                last = response_errors[-1]
                 return None, SourceFailure(
                     source=plugin.name,
                     ioc_value=ioc.value,
                     kind="http",
                     status_code=last.status_code,
                     reason=f"HTTP {last.status_code} {last.reason_phrase}",
+                )
+
+            # The provider answered 200 but explicitly refused the query
+            # (bad key, no credits, plan limit).
+            if api_failures:
+                return None, SourceFailure(
+                    source=plugin.name,
+                    ioc_value=ioc.value,
+                    kind="api",
+                    reason=_safe_reason(api_failures[-1]),
                 )
 
             # Successful query, no data: not a failure.

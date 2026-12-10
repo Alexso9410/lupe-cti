@@ -188,6 +188,94 @@ class TestBackwardCompatibility:
         assert [r.source for r in results] == ["ok"]
 
 
+class TestTransportErrorsAreReported:
+    """A connection/DNS failure produces no response, so it must be caught separately."""
+
+    async def test_connect_error_is_a_transport_failure(self, monkeypatch):
+        class Swallower(EnrichmentPlugin):
+            name = "swallower"
+            supported_ioc_types = {IOCType.hash_sha256}
+
+            async def enrich(self, ioc, client):
+                try:
+                    await client.get("https://unreachable.example/x")
+                except httpx.RequestError:
+                    return None
+                return None
+
+        def fake_make_client(transport_errors, response_errors):
+            from lupe.enrichment import _RecordingClient
+
+            def handler(request):
+                raise httpx.ConnectError("getaddrinfo failed", request=request)
+
+            return _RecordingClient(
+                transport=httpx.MockTransport(handler),
+                transport_errors=transport_errors,
+            )
+
+        monkeypatch.setattr("lupe.enrichment._build_plugins", lambda _s: [Swallower()])
+        monkeypatch.setattr("lupe.enrichment._make_client", fake_make_client)
+
+        report = await run_enrichment_detailed(_ioc(), SETTINGS)
+
+        assert report.results == []
+        assert len(report.failures) == 1
+        failure = report.failures[0]
+        assert failure.kind == "transport"
+        assert "ConnectError" in failure.reason
+
+
+class TestApplicationErrorsAreReported:
+    """A 200 carrying an explicit rejection is a failure, not a negative result."""
+
+    @respx.mock
+    async def test_ipqs_insufficient_credits_is_reported(self, monkeypatch):
+        from lupe.enrichment.ipqs import IPQSPlugin
+
+        respx.get(url__startswith="https://ipqualityscore.com/api/json/ip/").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "success": False,
+                    "message": "You have insufficient credits to make this query.",
+                },
+            )
+        )
+        monkeypatch.setattr("lupe.enrichment._build_plugins", lambda _s: [IPQSPlugin(api_key="k")])
+
+        report = await run_enrichment_detailed(IOC(type=IOCType.ipv4, value="8.8.8.8"), SETTINGS)
+
+        assert report.results == []
+        assert len(report.failures) == 1
+        assert report.failures[0].kind == "api"
+        assert "insufficient credits" in report.failures[0].reason
+
+    @respx.mock
+    async def test_ipqs_success_still_returns_a_result(self, monkeypatch):
+        from lupe.enrichment.ipqs import IPQSPlugin
+
+        respx.get(url__startswith="https://ipqualityscore.com/api/json/ip/").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "fraud_score": 90,
+                    "proxy": True,
+                    "country_code": "DE",
+                    "ISP": "Example ISP",
+                    "active_tor": True,
+                },
+            )
+        )
+        monkeypatch.setattr("lupe.enrichment._build_plugins", lambda _s: [IPQSPlugin(api_key="k")])
+
+        report = await run_enrichment_detailed(IOC(type=IOCType.ipv4, value="8.8.8.8"), SETTINGS)
+
+        assert len(report.results) == 1
+        assert report.failures == []
+
+
 class TestFailureRendering:
     def test_failure_table_lists_each_failed_source(self):
         import io

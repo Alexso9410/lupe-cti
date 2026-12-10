@@ -76,6 +76,57 @@ class TestAuthKeyHeaderSent:
         assert route.calls.last.request.headers["Auth-Key"] == KEY
 
 
+class TestURLhausBodyEncoding:
+    """URLhaus v1 expects form-encoded bodies.
+
+    A JSON body is answered with 200 and an EMPTY body, which makes the plugin
+    raise JSONDecodeError. ThreatFox is the opposite: it requires JSON.
+    """
+
+    @respx.mock
+    async def test_payload_lookup_is_form_encoded(self):
+        route = respx.post("https://urlhaus-api.abuse.ch/v1/payload/").mock(
+            return_value=httpx.Response(200, json={"query_status": "no_results"})
+        )
+        async with httpx.AsyncClient() as client:
+            await URLhausPlugin(api_key=KEY).enrich(
+                IOC(type=IOCType.hash_sha256, value=SHA256), client
+            )
+
+        request = route.calls.last.request
+        assert "application/x-www-form-urlencoded" in request.headers["Content-Type"]
+        assert b"sha256_hash=" in request.content
+
+    @respx.mock
+    async def test_host_lookup_is_form_encoded(self):
+        route = respx.post("https://urlhaus-api.abuse.ch/v1/host/").mock(
+            return_value=httpx.Response(200, json={"query_status": "no_results"})
+        )
+        async with httpx.AsyncClient() as client:
+            await URLhausPlugin(api_key=KEY).enrich(
+                IOC(type=IOCType.domain, value="example.com"), client
+            )
+
+        request = route.calls.last.request
+        assert "application/x-www-form-urlencoded" in request.headers["Content-Type"]
+        assert b"host=" in request.content
+
+    @respx.mock
+    async def test_threatfox_still_sends_json(self):
+        """ThreatFox rejects form data with query_status="no_json"."""
+        route = respx.post("https://threatfox-api.abuse.ch/api/v1/").mock(
+            return_value=httpx.Response(200, json={"query_status": "no_result"})
+        )
+        async with httpx.AsyncClient() as client:
+            await ThreatFoxPlugin(api_key=KEY).enrich(
+                IOC(type=IOCType.hash_sha256, value=SHA256), client
+            )
+
+        request = route.calls.last.request
+        assert "application/json" in request.headers["Content-Type"]
+        assert b"search_term" in request.content
+
+
 class TestPluginsGatedOnKey:
     """Without a key the plugins must not be built at all (no silent 401)."""
 

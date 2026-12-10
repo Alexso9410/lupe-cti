@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Per-source failure reporting**: enrichment now distinguishes *the query failed* from *the source found nothing*. `lupe enrich` prints a second table listing each failed source with its HTTP status and reason (`401`/`403`/`429`/`5xx`, timeout, or exception). A `404` deliberately counts as *no data*: it means the source does not know the indicator, not that the query broke. Failure reasons are redacted, so URLs carrying API keys never reach the console or a log file.
+- **Per-source failure reporting**: enrichment now distinguishes *the query failed* from *the source found nothing*. `lupe enrich` prints a second table listing each failed source with its status and reason: `HTTP` rejections (`401`/`403`/`429`/`5xx`), transport failures (`ConnectTimeout`, `ConnectError`, DNS errors that never produce a response), and provider-level rejections returned inside a `200` (`success: false` plus the provider message). A `404` deliberately counts as *no data*: it means the source does not know the indicator, not that the query broke. Failure reasons are redacted, so URLs carrying API keys never reach the console or a log file.
 - **`LUPE_ABUSECH_KEY`**: new setting for the abuse.ch Auth-Key, shown by `lupe config show` and documented in `README.md`.
 - `run_enrichment_detailed()`, returning an `EnrichmentReport` with `results` and `failures`, plus the `SourceFailure` and `EnrichmentReport` models.
 
@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **URLhaus sent its request body as JSON while the abuse.ch v1 endpoint expects form data.** Every lookup was answered with `200 OK` and an empty body, so the plugin crashed on `response.json()` and never returned a result — with or without an API key. The three lookups (`url/`, `host/`, `payload/`) now post form-encoded bodies. ThreatFox is the opposite case and correctly keeps its JSON body; MalwareBazaar already used form data.
+- Transport failures (`ConnectTimeout`, DNS `ConnectError`) were swallowed by `except httpx.RequestError: return None` in every plugin and produced no HTTP response, so nothing could observe them. They are now recorded per source.
+- Provider rejections inside a `200` response (e.g. IPQualityScore `success: false` with "insufficient credits") were silently turned into `None`; the provider message is now reported.
 - Authentication and rate-limit failures were swallowed into `None`, making a dead or unauthenticated integration look identical to a clean result. A `429` from VirusTotal's free tier looked the same as "no detections".
 - API keys could reach logs and error messages through request URLs; failure reasons now redact any URL.
 

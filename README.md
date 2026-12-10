@@ -155,7 +155,10 @@ Lupe CTI stores its configuration in `~/.config/lupe/lupe.toml` (XDG-compliant).
 These two outcomes are different and the CLI now shows them apart:
 
 - **No data** — the source answered correctly and had nothing on this IOC. Nothing is printed; it is a legitimate result. A `404` counts here: it means the source does not know the indicator, not that the query was broken.
-- **Failed source** — the query itself failed (`401`, `403`, `429` rate limit, `5xx`, timeout, network error). The `lupe enrich` output prints an extra table listing each failed source, its HTTP status and the reason.
+- **Failed source** — the query itself failed. The `lupe enrich` output prints an extra table listing each failed source, its status and the reason. Three kinds are distinguished:
+  - `HTTP …` — the provider rejected the request: `401`/`403` (bad or missing key), `429` (rate limit), `5xx`.
+  - transport errors (`ConnectTimeout`, `ConnectError`, DNS failures) — reported without an HTTP status, because the request never completed.
+  - provider-level rejections inside a `200` response, for example `success: false` with `"You have insufficient credits"`. These carry the provider's own message.
 
 If you see no findings at all, check that extra table before assuming the IOC is clean: a rejected or rate-limited query produces no data either, and previously looked identical to a negative answer. Rate limits to watch: VirusTotal's free tier allows roughly 4 requests per minute, and EmailRep returns `429` once its free quota is used.
 

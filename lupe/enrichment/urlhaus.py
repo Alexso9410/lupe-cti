@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-from lupe.enrichment.base import EnrichmentPlugin
+from lupe.enrichment.base import EnrichmentPlugin, report_plugin_failure
 from lupe.models import IOC, EnrichmentResult, IOCType, Severity
 
 _URLHAUS_URL = "https://urlhaus-api.abuse.ch/v1/"
@@ -33,21 +33,21 @@ class URLhausPlugin(EnrichmentPlugin):
             if ioc.type == IOCType.url:
                 response = await client.post(
                     f"{_URLHAUS_URL}url/",
-                    json={"url": ioc.value},
+                    data={"url": ioc.value},
                     headers=self._auth_headers(),
                     timeout=15.0,
                 )
             elif ioc.type in {IOCType.domain, IOCType.ipv4}:
                 response = await client.post(
                     f"{_URLHAUS_URL}host/",
-                    json={"host": ioc.value},
+                    data={"host": ioc.value},
                     headers=self._auth_headers(),
                     timeout=15.0,
                 )
             elif ioc.type == IOCType.hash_sha256:
                 response = await client.post(
                     f"{_URLHAUS_URL}payload/",
-                    json={"sha256_hash": ioc.value},
+                    data={"sha256_hash": ioc.value},
                     headers=self._auth_headers(),
                     timeout=15.0,
                 )
@@ -59,9 +59,15 @@ class URLhausPlugin(EnrichmentPlugin):
         if response.status_code != 200:
             return None
 
-        data: dict = response.json()
-        query_status = data.get("query_status")
+        try:
+            data: dict = response.json()
+        except ValueError:
+            # URLhaus answers 200 with an empty body when the request body is
+            # not form-encoded. Surface it instead of failing silently.
+            report_plugin_failure("URLhaus: the API returned a non-JSON body")
+            return None
 
+        query_status = data.get("query_status")
         if query_status == "no_results":
             return None
 
