@@ -18,6 +18,11 @@ from lupe.security.redact import redact_secrets
 _LOGGER_NAME = "lupe"
 _INITIALIZED = False
 
+# Third-party libraries that log transient network noise at ERROR level. Their
+# records are not actionable for the user and pollute the CLI output (and, at
+# interpreter shutdown, can surface as a "Logging error" from a dead handler).
+_NOISY_THIRD_PARTY = ("whois", "whois.whois")
+
 
 class SecretRedactingFilter(logging.Filter):
     """Logging filter that runs :func:`redact_secrets` over every log record.
@@ -76,6 +81,14 @@ def setup_logging(level: str | int = "INFO") -> logging.Logger:
     handler.addFilter(SecretRedactingFilter())
     handler._lupe_owned = True  # type: ignore[attr-defined]
     logger.addHandler(handler)
+
+    # Quiet noisy third-party loggers at the source. A NullHandler keeps Python
+    # from complaining that no handler is configured when the library logs.
+    for name in _NOISY_THIRD_PARTY:
+        third_party = logging.getLogger(name)
+        third_party.setLevel(logging.CRITICAL)
+        if not any(isinstance(h, logging.NullHandler) for h in third_party.handlers):
+            third_party.addHandler(logging.NullHandler())
 
     _INITIALIZED = True
     return logger
