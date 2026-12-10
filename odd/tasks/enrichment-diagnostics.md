@@ -18,10 +18,17 @@ Rama: `fix/enrichment-abusech-and-visibility`. Entrega: dos correcciones verific
 | ID | Tarea | Specs | Ruta | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | Documento de feature, rama y plan | S2 | parent | hecho |
-| T2 | `Auth-Key` en los 3 plugins abuse.ch + campo de configuración + pruebas | S4, S5 | parent (delegación caída) | pendiente |
-| T3 | Visibilidad de fallos por fuente (hook de respuesta HTTP) + CLI + pruebas | S6, S7 | parent (delegación caída) | pendiente |
-| T4 | Documentación de release: README, CHANGELOG, `.env.example` | S2 | parent | pendiente |
-| T5 | Verificación completa y commits por unidad | S8 | parent | pendiente |
+| T2 | `Auth-Key` en los 3 plugins abuse.ch + campo de configuración + pruebas | S4, S5 | parent (delegación caída) | `fdd79b6` |
+| T3 | Visibilidad de fallos por fuente (hook de respuesta HTTP) + CLI + pruebas | S6, S7 | parent (delegación caída) | `fdd79b6` |
+| T4 | Documentación de release: README, CHANGELOG | S2 | parent | `84c557c` |
+| T5 | Verificación completa y commits por unidad | S8 | parent | `fdd79b6`, `84c557c` |
+
+### Evidencia de cierre
+
+- `python -m pytest -q` → **624 passed, 2 skipped, 0 failed**.
+- `python -m ruff check lupe/ tests/` → limpio. `mypy lupe/enrichment/ lupe/models.py lupe/config.py` → sin errores (los 10 errores de `mypy lupe/` son preexistentes, en `lupe/export/docx_export.py` y en las llamadas `export_case_*` de `lupe/cli.py:958-962`).
+- Verificación de extremo a extremo con el hash del usuario `d37df937…1c6c70`: `malwarebazaar` devuelve ahora la muestra real (familia Mirai, tipo elf, tags Torii) donde antes no había nada, y `virustotal` 33/65 detecciones. Sin tabla de fallos: ninguna consulta se rechazó.
+- `.env.example` no pudo modificarse: la política de seguridad bloquea esa ruta igual que `.env`. `LUPE_ABUSECH_KEY` queda documentada en `README.md`.
 
 ## Log
 
