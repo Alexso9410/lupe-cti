@@ -105,12 +105,14 @@ class TestSpamhausPlugin:
         plugin = SpamhausPlugin(api_key="test")
         assert plugin.name == "spamhaus"
 
-    def test_supports_ip_and_domain(self):
+    def test_supports_ip_only(self):
+        """Domain reputation needs a different endpoint; it is not advertised."""
         from lupe.enrichment.spamhaus import SpamhausPlugin
 
         plugin = SpamhausPlugin(api_key="test")
         assert plugin.supports(IOCType.ipv4)
-        assert plugin.supports(IOCType.domain)
+        assert plugin.supports(IOCType.ipv6)
+        assert not plugin.supports(IOCType.domain)
         assert not plugin.supports(IOCType.hash_sha256)
 
     def test_requires_api_key(self):
@@ -121,16 +123,15 @@ class TestSpamhausPlugin:
 
     @respx.mock
     @pytest.mark.asyncio
-    async def test_enrich_ipv4_malicious(self):
+    async def test_enrich_ipv4_listed(self):
         from lupe.enrichment.spamhaus import SpamhausPlugin
 
         plugin = SpamhausPlugin(api_key="test-key")
 
-        respx.get("https://api.spamhaus.org/api/v2/intel/ipv4/1.2.3.4").mock(
-            return_value=httpx.Response(
-                200,
-                json={"score": 7, "categories": ["spam", "botnet"], "description": "Known spammer"},
-            )
+        respx.get(
+            "https://api.spamhaus.org/api/intel/v1/byobject/cidr/ALL/listed/live/1.2.3.4"
+        ).mock(
+            return_value=httpx.Response(200, json={"cidr": "1.2.3.0/24", "dataset": "XBL"})
         )
 
         ioc = IOC(type=IOCType.ipv4, value="1.2.3.4")
@@ -139,7 +140,7 @@ class TestSpamhausPlugin:
 
         assert result is not None
         assert result.source == "spamhaus"
-        assert "spam" in result.summary.lower() or "botnet" in result.summary.lower()
+        assert "XBL" in result.summary
 
     @respx.mock
     @pytest.mark.asyncio
@@ -148,9 +149,9 @@ class TestSpamhausPlugin:
 
         plugin = SpamhausPlugin(api_key="test-key")
 
-        respx.get("https://api.spamhaus.org/api/v2/intel/ipv4/8.8.8.8").mock(
-            return_value=httpx.Response(404)
-        )
+        respx.get(
+            "https://api.spamhaus.org/api/intel/v1/byobject/cidr/ALL/listed/live/8.8.8.8"
+        ).mock(return_value=httpx.Response(404))
 
         ioc = IOC(type=IOCType.ipv4, value="8.8.8.8")
         async with httpx.AsyncClient() as client:
@@ -165,9 +166,9 @@ class TestSpamhausPlugin:
 
         plugin = SpamhausPlugin(api_key="bad-key")
 
-        respx.get("https://api.spamhaus.org/api/v2/intel/ipv4/1.2.3.4").mock(
-            return_value=httpx.Response(401)
-        )
+        respx.get(
+            "https://api.spamhaus.org/api/intel/v1/byobject/cidr/ALL/listed/live/1.2.3.4"
+        ).mock(return_value=httpx.Response(401))
 
         ioc = IOC(type=IOCType.ipv4, value="1.2.3.4")
         async with httpx.AsyncClient() as client:

@@ -169,8 +169,14 @@ def _build_plugins(settings: Settings) -> list[EnrichmentPlugin]:
     if settings.numverify_key:
         plugins.append(NumVerifyPlugin(api_key=settings.numverify_key))
 
-    if settings.spamhaus_key:
-        plugins.append(SpamhausPlugin(api_key=settings.spamhaus_key))
+    if settings.spamhaus_key or (settings.spamhaus_username and settings.spamhaus_password):
+        plugins.append(
+            SpamhausPlugin(
+                api_key=settings.spamhaus_key or "",
+                username=settings.spamhaus_username or "",
+                password=settings.spamhaus_password or "",
+            )
+        )
 
     if settings.hybrid_analysis_key:
         plugins.append(HybridAnalysisPlugin(api_key=settings.hybrid_analysis_key))

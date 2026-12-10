@@ -119,6 +119,10 @@ class Settings(BaseSettings):
     censys_id: str | None = None
     censys_secret: str | None = None
     spamhaus_key: str | None = None
+    # Spamhaus no longer issues static keys: these are exchanged for a 24h JWT
+    # at /api/v1/login. LUPE_SPAMHAUS_KEY is still accepted as a pre-issued token.
+    spamhaus_username: str | None = None
+    spamhaus_password: str | None = None
 
     # Existing enrichment keys
     abuseipdb_key: str | None = None

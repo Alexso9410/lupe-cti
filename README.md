@@ -119,7 +119,9 @@ Lupe CTI uses environment variables with the `LUPE_` prefix. You can set them in
 | `LUPE_GREYNOISE_KEY` | GreyNoise API key | — |
 | `LUPE_IPQS_KEY` | IPQualityScore API key | — |
 | `LUPE_NUMVERIFY_KEY` | NumVerify API key | — |
-| `LUPE_SPAMHAUS_KEY` | Spamhaus API key | — |
+| `LUPE_SPAMHAUS_KEY` | Spamhaus pre-issued token (optional) | — |
+| `LUPE_SPAMHAUS_USERNAME` | Spamhaus portal username (exchanged for a 24h token) | — |
+| `LUPE_SPAMHAUS_PASSWORD` | Spamhaus portal password | — |
 | `LUPE_HYBRID_ANALYSIS_KEY` | Hybrid Analysis API key | — |
 | `LUPE_CENSYS_ID` | Censys API ID | — |
 | `LUPE_CENSYS_SECRET` | Censys API secret | — |
@@ -208,7 +210,7 @@ lupe enrich d37df9377ef430c21a3693e0ca5015006d4deb479588c68bc93ced4f7c1c6c70
 | Google Safe Browsing | URL, Domain | `LUPE_GOOGLESB_KEY` |
 | PhishTank | URL | `LUPE_PHISHTANK_KEY` |
 | Pulsedive | IP, Domain, URL | `LUPE_PULSEDIVE_KEY` |
-| Spamhaus | IP, Domain | `LUPE_SPAMHAUS_KEY` |
+| Spamhaus | IP | `LUPE_SPAMHAUS_USERNAME` + `LUPE_SPAMHAUS_PASSWORD`, or `LUPE_SPAMHAUS_KEY` |
 | Hybrid Analysis | Hash, URL | `LUPE_HYBRID_ANALYSIS_KEY` |
 | Censys | IP, Domain, Hash | `LUPE_CENSYS_ID` + `LUPE_CENSYS_SECRET` |
 

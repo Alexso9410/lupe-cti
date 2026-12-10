@@ -100,6 +100,8 @@ _KEY_FIELDS: list[tuple[str, str]] = [
     # Additional threat intel
     ("hybrid_analysis_key", "LUPE_HYBRID_ANALYSIS_KEY"),
     ("spamhaus_key", "LUPE_SPAMHAUS_KEY"),
+    ("spamhaus_username", "LUPE_SPAMHAUS_USERNAME"),
+    ("spamhaus_password", "LUPE_SPAMHAUS_PASSWORD"),
 ]
 
 _PLAIN_FIELDS: list[tuple[str, str]] = [
