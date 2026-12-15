@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import asyncio
+import base64
 from datetime import datetime, timezone
 
 import httpx
@@ -50,31 +50,14 @@ class VirusTotalPlugin(EnrichmentPlugin):
         result: dict = response.json()
         return result
 
-    async def _submit_url(self, ioc: IOC, client: httpx.AsyncClient) -> dict | None:
-        """Submit a URL for scanning, then retrieve its analysis."""
-        try:
-            submit = await client.post(
-                f"{_VT_BASE}/urls",
-                headers=self._headers(),
-                data={"url": ioc.value},
-                timeout=15.0,
-            )
-        except httpx.RequestError:
-            return None
+    async def _get_url_report(self, ioc: IOC, client: httpx.AsyncClient) -> dict | None:
+        """Look up an existing URL report only; never submit for scanning.
 
-        if submit.status_code not in (200, 201):
-            return None
-
-        submit_data: dict = submit.json()
-        analysis_id: str | None = submit_data.get("data", {}).get("id")
-        if not analysis_id:
-            return None
-
-        # VT free tier: 4 req/min — brief pause before polling
-        await asyncio.sleep(0.5)
-
-        analysis_url = f"{_VT_BASE}/analyses/{analysis_id}"
-        return await self._get_analysis(client, analysis_url)
+        Submitting a URL to the /urls scan endpoint makes VirusTotal visit and
+        store it, which would leak bearer-token URLs from analyzed emails.
+        """
+        url_id = base64.urlsafe_b64encode(ioc.value.encode()).rstrip(b"=").decode()
+        return await self._get_analysis(client, f"{_VT_BASE}/urls/{url_id}")
 
     async def enrich(self, ioc: IOC, client: httpx.AsyncClient) -> EnrichmentResult | None:
         """Query VirusTotal for malicious detections and reputation."""
@@ -87,7 +70,7 @@ class VirusTotalPlugin(EnrichmentPlugin):
         elif ioc.type in (IOCType.hash_md5, IOCType.hash_sha1, IOCType.hash_sha256):
             data = await self._get_analysis(client, f"{_VT_BASE}/files/{ioc.value}")
         elif ioc.type == IOCType.url:
-            data = await self._submit_url(ioc, client)
+            data = await self._get_url_report(ioc, client)
 
         if data is None:
             return None
