@@ -15,6 +15,7 @@ import email.policy
 import hashlib
 import ipaddress
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -112,6 +113,12 @@ EXECUTABLE_EXTENSIONS: set[str] = {
 # Maximum body text size to store (prevents memory issues with large emails)
 MAX_BODY_LENGTH = 10000
 
+# Maximum HTML body size processed for tag stripping / URL extraction.
+# Anything larger adds no analytic value (body_text is truncated to
+# MAX_BODY_LENGTH anyway) but does add CPU cost on pathological input
+# (S5 / alert #18).
+MAX_HTML_LENGTH = 100_000
+
 # Whitelist of header names that the parser is allowed to extract from the
 # raw email message (CRITICAL #2 — PII redaction defense in depth).
 # Anything outside this set is dropped to avoid leaking X-Forwarded-For,
@@ -122,6 +129,13 @@ MAX_BODY_LENGTH = 10000
 # (_extract_auth_results, _extract_received_chain) and are not part of
 # ParsedHeaders. Return-Path is acknowledged here but not currently
 # stored in the dataclass; reserved for future use.
+#
+# Reply-To is also not listed here on purpose (the whitelist contents are
+# pinned by tests/test_pii_redaction.py), but unlike the headers above it IS
+# a declared ParsedHeaders field and is extracted field-by-field in
+# _extract_headers (S2 / alert #14). Its PII exposure downstream is covered
+# by lupe.security.redact.redact_pii_headers, which maps Reply-To to
+# [REDACTED_EMAIL] before anything reaches an LLM provider.
 PERSISTED_HEADERS: frozenset[str] = frozenset(
     {
         "Subject",
@@ -136,6 +150,31 @@ PERSISTED_HEADERS: frozenset[str] = frozenset(
         "Message-ID",
     }
 )
+
+# Receiving server identities whose Authentication-Results (and
+# Received-SPF) verdicts may be trusted (S4 / alert #21). An attacker can
+# inject a fabricated ``Authentication-Results: mx.attacker.example;
+# spf=pass dkim=pass dmarc=pass`` header, so results are only accepted
+# when the authserv-id (the token before the first ``;``) belongs to a
+# trusted local receiving server. Matching is case-insensitive.
+#
+# The default set is empty: by default NO Authentication-Results header is
+# trusted and unverified auth stays "none" (neutral — no fabricated pass is
+# displayed, and real failures reported by a trusted server still penalize
+# the phishing score).
+#
+# Two configuration points, both documented and predictable:
+#
+# 1. Assign the deployment's own MX identities to this constant, e.g.
+#        lupe.email_parser.TRUSTED_AUTHSERV_IDS = frozenset({"mx.example.com"})
+# 2. Or pass ``trusted_authserv_ids=...`` to :func:`parse_eml` per call.
+#
+# Received-SPF carries no authserv-id, so it is only consulted when the
+# most recent Received hop's ``by`` host matches a trusted identity (the
+# MTA that evaluated SPF is the receiver of that hop); a message with no
+# Received chain has no established source and its Received-SPF is never
+# trusted.
+TRUSTED_AUTHSERV_IDS: frozenset[str] = frozenset()
 
 
 # =============================================================================
@@ -194,7 +233,8 @@ def _decode_header_value(header_value: str) -> str:
 def _extract_headers(msg: email.message.Message) -> ParsedHeaders:
     """Extract relevant headers from an email message.
 
-    Only headers in :data:`PERSISTED_HEADERS` are read from the message.
+    Only headers in :data:`PERSISTED_HEADERS` are read from the message,
+    plus one deliberate field-level exception: ``Reply-To`` (see below).
     Any other header (e.g. ``X-Forwarded-For``, ``X-Mailer``) is
     intentionally ignored to keep the persisted structure minimal and
     safe to forward downstream (CRITICAL #2).
@@ -205,7 +245,8 @@ def _extract_headers(msg: email.message.Message) -> ParsedHeaders:
     Returns:
         ParsedHeaders with extracted and decoded header values. Fields
         whose underlying header is not in :data:`PERSISTED_HEADERS` are
-        always ``None``.
+        always ``None``, except ``reply_to`` which is always populated
+        when the message carries a Reply-To header (S2 / alert #14).
     """
     # from_addr (From) — in PERSISTED_HEADERS
     if "From" in PERSISTED_HEADERS:
@@ -247,14 +288,19 @@ def _extract_headers(msg: email.message.Message) -> ParsedHeaders:
     else:
         date = ""
 
-    # reply_to (Reply-To) — NOT in PERSISTED_HEADERS → always None
+    # reply_to (Reply-To) — deliberate field-level extraction (S2, alert #14).
+    # Reply-To is intentionally absent from PERSISTED_HEADERS (its contents
+    # are pinned by tests/test_pii_redaction.py), but it is a declared
+    # ParsedHeaders field: without it the Reply-To vs From domain mismatch
+    # check in compute_phishing_score is unreachable. Downstream PII
+    # exposure is handled by redact_pii_headers ([REDACTED_EMAIL]).
     reply_to: str | None = None
-    if "Reply-To" in PERSISTED_HEADERS:
-        try:
-            reply_to_raw = msg.get("Reply-To")
-            reply_to = _decode_header_value(reply_to_raw) if reply_to_raw else None
-        except Exception:
-            reply_to = None
+    try:
+        reply_to_raw = msg.get("Reply-To")
+        if reply_to_raw:
+            reply_to = _extract_email_from_header(_decode_header_value(reply_to_raw)) or None
+    except Exception:
+        reply_to = None
 
     # message_id (Message-ID) — in PERSISTED_HEADERS
     if "Message-ID" in PERSISTED_HEADERS:
@@ -289,28 +335,61 @@ def _extract_headers(msg: email.message.Message) -> ParsedHeaders:
 # =============================================================================
 
 
-def _extract_auth_results(msg: email.message.Message) -> AuthResults:
+def _resolve_trusted_authserv_ids(
+    trusted_authserv_ids: Iterable[str] | None,
+) -> frozenset[str]:
+    """Normalize a trusted authserv-id collection to a lowercase frozenset."""
+    if trusted_authserv_ids is None:
+        return TRUSTED_AUTHSERV_IDS
+    return frozenset(
+        str(x).strip().lower() for x in trusted_authserv_ids if x and str(x).strip()
+    )
+
+
+def _extract_auth_results(
+    msg: email.message.Message,
+    trusted_authserv_ids: Iterable[str] | None = None,
+) -> AuthResults:
     """Extract SPF, DKIM, and DMARC authentication results.
 
-    Searches for Authentication-Results header first, then falls back
-    to Received-SPF if needed.
+    Authentication-Results headers are only trusted when the authserv-id
+    (the token before the first ``;``) matches a trusted receiving server
+    identity (see :data:`TRUSTED_AUTHSERV_IDS` and the
+    ``trusted_authserv_ids`` parameter). Untrusted or unidentifiable
+    headers are ignored entirely, so a malicious sender cannot fabricate
+    pass results; unknown auth stays "none".
+
+    Falls back to Received-SPF only when the most recent Received hop's
+    ``by`` host is itself a trusted identity, because Received-SPF carries
+    no authserv-id and cannot be attributed to a source otherwise.
 
     Args:
         msg: The email message object to parse.
+        trusted_authserv_ids: Optional collection of trusted authserv-ids
+            for this parse. ``None`` (default) uses
+            :data:`TRUSTED_AUTHSERV_IDS`.
 
     Returns:
         AuthResults with parsed authentication status.
     """
+    trusted = _resolve_trusted_authserv_ids(trusted_authserv_ids)
+
     spf = "none"
     dkim = "none"
     dmarc = "none"
     spf_domain: str | None = None
     dkim_domain: str | None = None
 
-    # Try Authentication-Results header first
+    # Authentication-Results: only headers issued by a trusted authserv-id
+    # are accepted; the first trusted header wins.
     try:
-        auth_results = msg.get("Authentication-Results", "")
-        if auth_results:
+        for auth_results in msg.get_all("Authentication-Results") or []:
+            if not isinstance(auth_results, str):
+                auth_results = str(auth_results)
+            authserv_id = auth_results.split(";", 1)[0].strip().lower()
+            if not authserv_id or authserv_id not in trusted:
+                continue
+
             # Extract SPF result
             spf_match = re.search(r"spf=(\w+)", auth_results, re.IGNORECASE)
             if spf_match:
@@ -335,18 +414,28 @@ def _extract_auth_results(msg: email.message.Message) -> AuthResults:
             dkim_domain_match = re.search(r"header\.d=([^\s;]+)", auth_results, re.IGNORECASE)
             if dkim_domain_match:
                 dkim_domain = dkim_domain_match.group(1)
+
+            break
     except Exception:
         pass
 
-    # Fallback: Check Received-SPF if SPF not found
-    if spf == "none":
+    # Fallback: Received-SPF, only from an established (trusted) source.
+    if spf == "none" and trusted:
         try:
-            received_spf = msg.get("Received-SPF", "")
-            if received_spf:
-                # First word after the colon is typically the result
-                spf_match = re.search(r"^\s*(\w+)", received_spf)
-                if spf_match:
-                    spf = spf_match.group(1).lower()
+            received_spf_headers = msg.get_all("Received-SPF") or []
+            if received_spf_headers:
+                hops = _extract_received_chain(msg)
+                # by_host may capture trailing punctuation of the Received
+                # header (e.g. "mx.local.example;"); strip it for comparison.
+                by_host = (hops[0].by_host or "").strip().lower().rstrip(";,") if hops else ""
+                if by_host and by_host in trusted:
+                    received_spf = received_spf_headers[0]
+                    if not isinstance(received_spf, str):
+                        received_spf = str(received_spf)
+                    # First word after the colon is typically the result
+                    spf_match = re.search(r"^\s*(\w+)", received_spf)
+                    if spf_match:
+                        spf = spf_match.group(1).lower()
         except Exception:
             pass
 
@@ -447,8 +536,43 @@ def _extract_received_chain(msg: email.message.Message) -> list[ReceivedHop]:
 # =============================================================================
 
 
+_HTML_ATTR_URL_RE = re.compile(
+    r"""(?:\bhref|\bsrc)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
+    re.IGNORECASE,
+)
+
+
+def _extract_html_urls(html_text: str) -> list[str]:
+    """Extract URLs from ``href``/``src`` attributes of an HTML body.
+
+    A phishing email can place its only destination URL inside an anchor
+    target or an image source; the tag stripper removes those values, so
+    they must be collected separately (S3 / alert #13).
+
+    Args:
+        html_text: Raw HTML content (bounded to MAX_HTML_LENGTH).
+
+    Returns:
+        List of URL strings in document order, possibly empty.
+    """
+    urls: list[str] = []
+    for match in _HTML_ATTR_URL_RE.finditer(html_text[:MAX_HTML_LENGTH]):
+        value = next((g for g in match.groups() if g), "")
+        value = value.strip()
+        if value:
+            urls.append(value)
+    return urls
+
+
 def _strip_html_tags(html_text: str) -> str:
     """Strip HTML tags from text and normalize whitespace.
+
+    The input is bounded to :data:`MAX_HTML_LENGTH` before processing and
+    tags are removed with a linear scan instead of the quadratic
+    ``<[^>]+>`` regex: on a body made of many opening angle brackets
+    without a closing bracket, the old regex backtracked at every ``<``
+    position and took quadratic CPU (S5 / alert #18). The result is
+    equivalent to the old behavior for normal (closed-tag) HTML.
 
     Args:
         html_text: HTML content to clean.
@@ -456,8 +580,33 @@ def _strip_html_tags(html_text: str) -> str:
     Returns:
         Plain text with HTML tags removed and whitespace normalized.
     """
-    # Remove HTML tags
-    text = re.sub(r"<[^>]+>", " ", html_text)
+    # Bound the input: body_text is truncated to MAX_BODY_LENGTH downstream,
+    # so anything beyond MAX_HTML_LENGTH adds no analytic value.
+    if len(html_text) > MAX_HTML_LENGTH:
+        html_text = html_text[:MAX_HTML_LENGTH]
+
+    # Linear scan: each character is visited a constant number of times.
+    parts: list[str] = []
+    pos = 0
+    n = len(html_text)
+    while pos < n:
+        lt = html_text.find("<", pos)
+        if lt == -1:
+            parts.append(html_text[pos:])
+            break
+        if lt > pos:
+            parts.append(html_text[pos:lt])
+        gt = html_text.find(">", lt + 1)
+        if gt == -1:
+            # Unterminated tag: the old regex kept such a fragment as
+            # literal text, so keep it too.
+            parts.append(html_text[lt:])
+            break
+        # Replace the tag with a single space, like the old regex did.
+        parts.append(" ")
+        pos = gt + 1
+    text = "".join(parts)
+
     # Normalize whitespace (multiple spaces/newlines to single space)
     text = re.sub(r"\s+", " ", text)
     return text.strip()
@@ -467,13 +616,17 @@ def _extract_body(msg: email.message.Message) -> str:
     """Extract plain text body from email message.
 
     Prefers text/plain content. Falls back to text/html with tag stripping.
-    Returns empty string if no readable body is found.
+    URLs found in HTML ``href``/``src`` attributes are always preserved and
+    appended to the body so HTML-only destinations are not lost, even when
+    a text/plain alternative is preferred for the visible text
+    (S3 / alert #13). Returns empty string if no readable body is found.
 
     Args:
         msg: The email message object to parse.
 
     Returns:
-        Plain text body content, truncated to MAX_BODY_LENGTH.
+        Plain text body content (plus extracted HTML URLs), truncated to
+        MAX_BODY_LENGTH.
     """
     text_content: str | None = None
     html_content: str | None = None
@@ -487,13 +640,14 @@ def _extract_body(msg: email.message.Message) -> str:
         if "attachment" in content_disposition:
             continue
 
-        if content_type == "text/plain":
+        if content_type == "text/plain" and text_content is None:
             try:
                 raw = part.get_payload(decode=True)
                 if isinstance(raw, bytes) and raw:
                     charset = part.get_content_charset() or "utf-8"
                     text_content = raw.decode(charset, errors="replace")
-                    break  # Found plain text, use it
+                    # Keep scanning: a text/html alternative may still carry
+                    # URLs that only exist in its attributes (S3).
             except Exception:
                 continue
 
@@ -507,13 +661,29 @@ def _extract_body(msg: email.message.Message) -> str:
                 continue
 
     # Prefer plain text, fall back to HTML
+    base_text = ""
     if text_content:
-        return text_content[:MAX_BODY_LENGTH]
+        base_text = text_content
     elif html_content:
-        stripped = _strip_html_tags(html_content)
-        return stripped[:MAX_BODY_LENGTH]
+        base_text = _strip_html_tags(html_content)
 
-    return ""
+    # Preserve HTML-only destinations (anchor href, img src) even when the
+    # visible text came from a text/plain alternative (S3 / alert #13).
+    if html_content:
+        seen: set[str] = set()
+        extra: list[str] = []
+        for url in _extract_html_urls(html_content):
+            if url in base_text or url in seen:
+                continue
+            seen.add(url)
+            extra.append(url)
+        if extra:
+            url_block = "\n" + "\n".join(extra)
+            # Reserve room for the URL block so it survives the final
+            # MAX_BODY_LENGTH truncation.
+            base_text = base_text[: max(0, MAX_BODY_LENGTH - len(url_block))] + url_block
+
+    return base_text[:MAX_BODY_LENGTH]
 
 
 # =============================================================================
@@ -562,6 +732,14 @@ def _is_executable_file(filename: str) -> bool:
 def _extract_attachments(msg: email.message.Message) -> list[AttachmentInfo]:
     """Extract attachment information from email.
 
+    A part is analyzed when it carries a real filename or when its content
+    disposition is ``attachment`` or ``inline``. Named inline parts and
+    parts whose disposition was omitted are included too, so an executable
+    cannot hide behind a missing ``Content-Disposition`` and avoid the
+    hash / executable-status report and the phishing score penalty
+    (S6 / alert #22). Multipart containers and plain body parts without a
+    filename are not attachments.
+
     Args:
         msg: The email message object to parse.
 
@@ -572,11 +750,16 @@ def _extract_attachments(msg: email.message.Message) -> list[AttachmentInfo]:
 
     for part in msg.walk():
         try:
-            content_disposition = part.get_content_disposition()
-            if content_disposition != "attachment":
+            if part.get_content_maintype() == "multipart":
                 continue
 
+            content_disposition = part.get_content_disposition()
             filename = _get_filename(part)
+            is_named = bool(part.get_filename())
+
+            if not is_named and content_disposition not in ("attachment", "inline"):
+                continue
+
             mime_type = part.get_content_type()
 
             # Get payload bytes
@@ -608,7 +791,11 @@ def _extract_attachments(msg: email.message.Message) -> list[AttachmentInfo]:
 # =============================================================================
 
 
-def parse_eml(file_path: Path | str) -> ParsedEmail:
+def parse_eml(
+    file_path: Path | str,
+    *,
+    trusted_authserv_ids: Iterable[str] | None = None,
+) -> ParsedEmail:
     """Parse an .eml file and return complete structure for phishing analysis.
 
     This function uses email.policy.compat32 for robust parsing of malformed
@@ -616,6 +803,12 @@ def parse_eml(file_path: Path | str) -> ParsedEmail:
 
     Args:
         file_path: Path to the .eml file to parse.
+        trusted_authserv_ids: Receiving server identities whose
+            Authentication-Results / Received-SPF verdicts may be trusted
+            (S4 / alert #21). ``None`` (default) uses
+            :data:`TRUSTED_AUTHSERV_IDS`, which is empty by default —
+            unverified authentication results are then reported as "none"
+            instead of being trusted.
 
     Returns:
         ParsedEmail with all extracted information. Never raises exceptions;
@@ -650,7 +843,7 @@ def parse_eml(file_path: Path | str) -> ParsedEmail:
 
         # Extract all components
         headers = _extract_headers(msg)
-        auth = _extract_auth_results(msg)
+        auth = _extract_auth_results(msg, trusted_authserv_ids)
         received_chain = _extract_received_chain(msg)
         body_text = _extract_body(msg)
         attachments = _extract_attachments(msg)
