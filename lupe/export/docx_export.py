@@ -2,25 +2,31 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 try:
     from docx import Document
 except ImportError:
     Document = None  # type: ignore[assignment]
 
+if TYPE_CHECKING:
+    # ``docx.Document`` is a factory function, not the class, so it is not a
+    # valid type annotation; the class lives in ``docx.document``.
+    from docx.document import Document as DocxDocument
+
 
 def _require_docx() -> None:
     """Raise a friendly error if python-docx is not installed."""
     if Document is None:
         raise ImportError(
-            "python-docx is required for DOCX export. "
-            "Install with: pip install lupe-cti[docx]"
+            "python-docx is required for DOCX export. Install with: pip install lupe-cti[docx]"
         )
 
 
-def _add_ioc_added_section(doc: Document, events: list[dict]) -> None:
+def _add_ioc_added_section(doc: DocxDocument, events: list[dict]) -> None:
     """Add IOC addition event details."""
     additions = [e for e in events if e.get("event_type") == "ioc_added"]
     for event in additions:
@@ -33,7 +39,7 @@ def _add_ioc_added_section(doc: Document, events: list[dict]) -> None:
         doc.add_paragraph(text)
 
 
-def _add_enrichment_table(doc: Document, events: list[dict]) -> None:
+def _add_enrichment_table(doc: DocxDocument, events: list[dict]) -> None:
     """Add a formatted table of enrichment results."""
     enrichments = [e for e in events if e.get("event_type") == "enrichment"]
     if not enrichments:
@@ -55,7 +61,7 @@ def _add_enrichment_table(doc: Document, events: list[dict]) -> None:
         row[3].text = event.get("timestamp", "")
 
 
-def _add_analysis_section(doc: Document, events: list[dict]) -> None:
+def _add_analysis_section(doc: DocxDocument, events: list[dict]) -> None:
     """Add AI analysis paragraphs."""
     analyses = [e for e in events if e.get("event_type") == "analysis"]
     if not analyses:
@@ -70,7 +76,7 @@ def _add_analysis_section(doc: Document, events: list[dict]) -> None:
         doc.add_paragraph(summary)
 
 
-def export_case_to_docx(history: dict, output_path: Path) -> Path:
+def export_case_to_docx(history: Mapping[str, Any], output_path: Path) -> Path:
     """Export a full case history to DOCX format.
 
     Args:
@@ -112,18 +118,14 @@ def export_case_to_docx(history: dict, output_path: Path) -> Path:
     if notes:
         doc.add_heading("Case Notes", level=2)
         for note in notes:
-            doc.add_paragraph(
-                f"[{note.get('created_at', '')}] {note.get('content', '')}"
-            )
+            doc.add_paragraph(f"[{note.get('created_at', '')}] {note.get('content', '')}")
 
     # --- IOC Details ---
     for ioc_group in iocs:
         ioc = ioc_group.get("ioc", {})
         events = ioc_group.get("events", [])
 
-        doc.add_heading(
-            f"[{ioc.get('type', 'unknown')}] {ioc.get('value', 'N/A')}", level=2
-        )
+        doc.add_heading(f"[{ioc.get('type', 'unknown')}] {ioc.get('value', 'N/A')}", level=2)
 
         # IOC addition info
         _add_ioc_added_section(doc, events)
@@ -138,9 +140,7 @@ def export_case_to_docx(history: dict, output_path: Path) -> Path:
     return output_path
 
 
-def export_ioc_to_docx(
-    ioc_data: dict, case_info: dict | None, output_path: Path
-) -> Path:
+def export_ioc_to_docx(ioc_data: dict, case_info: dict | None, output_path: Path) -> Path:
     """Export a single IOC's data to DOCX format.
 
     Args:
@@ -159,9 +159,7 @@ def export_ioc_to_docx(
     if case_info:
         doc.add_heading(f"Case: {case_info.get('name', 'N/A')}", level=1)
 
-    doc.add_heading(
-        f"[{ioc.get('type', 'unknown')}] {ioc.get('value', 'N/A')}", level=2
-    )
+    doc.add_heading(f"[{ioc.get('type', 'unknown')}] {ioc.get('value', 'N/A')}", level=2)
 
     _add_ioc_added_section(doc, events)
     _add_enrichment_table(doc, events)
