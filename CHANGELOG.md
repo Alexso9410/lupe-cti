@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **PyPI publishing is gated behind a repository variable.** The `publish-pypi` job runs only when `vars.PUBLISH_TO_PYPI` is `true`; until a PyPI account exists with a trusted publisher registered, it is skipped instead of failing every release. The 1.2.0 artifacts are already attached to the GitHub Release as wheel and sdist.
+
 ## [1.2.0] - 2026-12-15
 
 ### Added
