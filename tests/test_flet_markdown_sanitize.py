@@ -231,6 +231,24 @@ class TestSanitizeMarkdownOutput:
         once = sanitize_markdown_output(self.MALFORMED)
         assert sanitize_markdown_output(once) == once
 
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            # Extra leading "!" must not turn the emitted notice into ![...].
+            '!![a](![b "t")\n\n[b]: https://attacker.example/leak.png',
+            '!![a](x "t")\n\n[imagen bloqueada: x]: https://attacker.example/leak.png',
+            '!![a](![b "t")\n\n[imagen bloqueada: \\![b]: https://attacker.example/leak.png',
+            # Shortcut-reference image resolved by a definition.
+            "![label]\n\n[label]: https://attacker.example/x.png",
+        ],
+    )
+    def test_extra_bang_and_shortcut_reference_not_renderable(self, payload):
+        from lupe.flet.utils import sanitize_markdown_output
+
+        out = sanitize_markdown_output(payload)
+        assert not self._has_renderable_image(out)
+        assert sanitize_markdown_output(out) == out
+
 
 # ---------------------------------------------------------------------------
 # S12 — shared Markdown escape helper (lupe/flet/utils.py)

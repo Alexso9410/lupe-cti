@@ -19,12 +19,14 @@ _MD_IMAGE_REFERENCE = re.compile(r"!\[[^\]]*\]\[([^\]]*)\]")
 _HTML_IMG_TAG = re.compile(r"<\s*img\b[^>]*>", re.IGNORECASE)
 _HTML_IMG_CLOSE_TAG = re.compile(r"</\s*img\s*>", re.IGNORECASE)
 
-_BLOCKED_IMAGE_LABEL = "[imagen bloqueada: {url}]"
+# Brackets are escaped so a preceding "!" can never form ![imagen bloqueada: ...].
+_BLOCKED_IMAGE_LABEL = r"\[imagen bloqueada: {url}\]"
 
 # Structural characters that could let a captured destination form new
 # Markdown syntax once interpolated into the notice. Dots and dashes are left
 # alone so the URL stays readable.
 _URL_STRUCTURAL = re.compile(r"([\\`\[\]()<>!])")
+_UNESCAPED_IMAGE_OPENER = re.compile(r"(?<!\\)!\[")
 _MAX_SANITIZE_ROUNDS = 8
 
 
@@ -59,7 +61,8 @@ def sanitize_markdown_output(text: str) -> str:
         if updated == result:
             break
         result = updated
-    return result
+    # Any remaining "![" (e.g. a shortcut-reference image) is made inert.
+    return _UNESCAPED_IMAGE_OPENER.sub(r"!\\[", result)
 
 
 # ---------------------------------------------------------------------------
