@@ -27,6 +27,13 @@ jobs:
   publish-pypi:
     name: Publish to PyPI
     needs: build
+    # Off by default: publishing to PyPI requires an account plus a trusted
+    # publisher registered there (owner, repo, workflow and environment below).
+    # Until then the job is skipped instead of failing every release.
+    # Enable with:  gh variable set PUBLISH_TO_PYPI --body true
+    # Do not forget to register the trusted publisher on PyPI first:
+    #   Owner=Alexso9410  Repository=lupe-cti  Workflow=release.yml  Environment=pypi
+    if: ${{ vars.PUBLISH_TO_PYPI == 'true' }}
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
