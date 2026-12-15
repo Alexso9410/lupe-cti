@@ -97,6 +97,9 @@ class Settings(BaseSettings):
     anthropic_api_key: str | None = None
     openrouter_api_key: str | None = None
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    # Model id as listed by OpenRouter (e.g. "deepseek/deepseek-chat").
+    # OpenRouter retires model ids, so this must be configurable.
+    openrouter_model: str = "anthropic/claude-sonnet-4-20250514"
 
     # Gemini (Google AI Studio)
     gemini_api_key: str | None = None
@@ -116,9 +119,17 @@ class Settings(BaseSettings):
     censys_id: str | None = None
     censys_secret: str | None = None
     spamhaus_key: str | None = None
+    # Spamhaus no longer issues static keys: these are exchanged for a 24h JWT
+    # at /api/v1/login. LUPE_SPAMHAUS_KEY is still accepted as a pre-issued token.
+    spamhaus_username: str | None = None
+    spamhaus_password: str | None = None
 
     # Existing enrichment keys
     abuseipdb_key: str | None = None
+    # abuse.ch account key (https://auth.abuse.ch/). One key serves
+    # MalwareBazaar, ThreatFox and URLhaus. Required by abuse.ch since
+    # 2025-06-30; without it those APIs answer 401 Unauthorized.
+    abusech_key: str | None = None
     virustotal_key: str | None = None
     shodan_key: str | None = None
     otx_key: str | None = None

@@ -126,7 +126,7 @@ class TestThreatFoxPlugin:
         assert IOCType.domain in plugin.supported_ioc_types
         assert IOCType.url in plugin.supported_ioc_types
         assert IOCType.hash_md5 in plugin.supported_ioc_types
-        assert plugin.requires_api_key is False
+        assert plugin.requires_api_key is True
 
     @respx.mock
     @pytest.mark.asyncio
@@ -195,7 +195,7 @@ class TestURLhausPlugin:
         assert plugin.name == "urlhaus"
         assert IOCType.url in plugin.supported_ioc_types
         assert IOCType.domain in plugin.supported_ioc_types
-        assert plugin.requires_api_key is False
+        assert plugin.requires_api_key is True
 
     @respx.mock
     @pytest.mark.asyncio
@@ -260,7 +260,7 @@ class TestMalwareBazaarPlugin:
         assert IOCType.hash_sha256 in plugin.supported_ioc_types
         assert IOCType.hash_md5 in plugin.supported_ioc_types
         assert IOCType.hash_sha1 in plugin.supported_ioc_types
-        assert plugin.requires_api_key is False
+        assert plugin.requires_api_key is True
 
     @respx.mock
     @pytest.mark.asyncio

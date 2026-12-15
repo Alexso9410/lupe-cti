@@ -17,10 +17,10 @@ from lupe.config import get_config_dir, get_settings
 from lupe.db import Database
 from lupe.email_analyzer import analyze_email
 from lupe.email_parser import parse_eml
-from lupe.enrichment import run_enrichment
+from lupe.enrichment import run_enrichment, run_enrichment_detailed
 from lupe.ioc_detect import detect_ioc
 from lupe.logging_config import setup_logging
-from lupe.models import IOC, EnrichmentResult, IOCType, Severity
+from lupe.models import IOC, EnrichmentResult, IOCType, Severity, SourceFailure
 from lupe.security.validation import validate_ioc_value
 
 if TYPE_CHECKING:
@@ -35,17 +35,37 @@ app = typer.Typer(
 )
 
 
+def _version_callback(value: bool) -> None:
+    """Print the installed version and exit. There was no --version flag."""
+    if not value:
+        return
+    from lupe import __version__
+
+    typer.echo(f"lupe {__version__}")
+    raise typer.Exit()
+
+
 @app.callback()
 def _main_callback(
     verbose: Annotated[
         bool,
         typer.Option("--verbose", "-v", help="Show detailed error information for debugging."),
     ] = False,
+    version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            callback=_version_callback,
+            is_eager=True,
+            help="Show the installed version and exit.",
+        ),
+    ] = False,
 ) -> None:
     """Set up logging level based on verbose flag."""
     setup_logging("DEBUG" if verbose else "INFO")
     if verbose:
         logger.debug("Verbose mode enabled")
+
 
 config_app = typer.Typer(help="Manage API keys and configuration.")
 app.add_typer(config_app, name="config")
@@ -73,6 +93,7 @@ _SEVERITY_STYLE: dict[Severity, str] = {
 # Fields that hold API keys in Settings — used by config show/test
 _KEY_FIELDS: list[tuple[str, str]] = [
     ("abuseipdb_key", "LUPE_ABUSEIPDB_KEY"),
+    ("abusech_key", "LUPE_ABUSECH_KEY"),
     ("virustotal_key", "LUPE_VIRUSTOTAL_KEY"),
     ("shodan_key", "LUPE_SHODAN_KEY"),
     ("otx_key", "LUPE_OTX_KEY"),
@@ -99,12 +120,15 @@ _KEY_FIELDS: list[tuple[str, str]] = [
     # Additional threat intel
     ("hybrid_analysis_key", "LUPE_HYBRID_ANALYSIS_KEY"),
     ("spamhaus_key", "LUPE_SPAMHAUS_KEY"),
+    ("spamhaus_username", "LUPE_SPAMHAUS_USERNAME"),
+    ("spamhaus_password", "LUPE_SPAMHAUS_PASSWORD"),
 ]
 
 _PLAIN_FIELDS: list[tuple[str, str]] = [
     ("ollama_base_url", "LUPE_OLLAMA_BASE_URL"),
     ("ollama_model", "LUPE_OLLAMA_MODEL"),
     ("gemini_model", "LUPE_GEMINI_MODEL"),
+    ("openrouter_model", "LUPE_OPENROUTER_MODEL"),
     ("db_path", "LUPE_DB_PATH"),
 ]
 
@@ -143,6 +167,26 @@ def _build_table(results: list[EnrichmentResult]) -> Table:
             result.summary,
             f"[{style}]{result.severity.value}[/{style}]",
         )
+
+    return table
+
+
+def _build_failure_table(failures: list[SourceFailure]) -> Table:
+    """Build the table of sources whose query failed."""
+    table = Table(
+        box=box.ROUNDED,
+        show_header=True,
+        header_style="bold yellow",
+        border_style="bright_black",
+        expand=False,
+    )
+    table.add_column("Source", style="bold white", min_width=12)
+    table.add_column("Status", min_width=8, justify="center")
+    table.add_column("Reason", min_width=30)
+
+    for failure in failures:
+        status = str(failure.status_code) if failure.status_code is not None else "-"
+        table.add_row(failure.source, status, failure.reason)
 
     return table
 
@@ -197,10 +241,13 @@ def enrich(
         effective_settings = settings.model_copy(update={"ollama_model": model})
 
     try:
-        results = asyncio.run(run_enrichment(ioc, effective_settings))
+        report = asyncio.run(run_enrichment_detailed(ioc, effective_settings))
     except KeyboardInterrupt:
         err_console.print("\n[yellow]Interrupted.[/yellow]")
         raise typer.Exit(code=130)
+
+    results = report.results
+    failures = report.failures
 
     if output_json:
         output = [r.model_dump(mode="json") for r in results]
@@ -208,12 +255,25 @@ def enrich(
         return
 
     if not results:
-        console.print("[dim]No enrichment data found for this IOC.[/dim]\n")
+        if failures:
+            console.print("[yellow]No source returned data. These queries FAILED:[/yellow]\n")
+            console.print(_build_failure_table(failures))
+            console.print()
+        else:
+            console.print("[dim]No enrichment data found for this IOC.[/dim]\n")
         return
 
     table = _build_table(results)
     console.print(table)
     console.print()
+
+    if failures:
+        console.print(
+            f"[yellow]{len(failures)} source(s) failed — this is not the same as"
+            " 'no data':[/yellow]"
+        )
+        console.print(_build_failure_table(failures))
+        console.print()
 
     analysis_text: str | None = None
 
@@ -1079,8 +1139,7 @@ def config_set(
     # Validate value: no control characters
     if "\x00" in value or "\r\n" in value or "\n" in value:
         err_console.print(
-            "[bold red]Invalid value:[/bold red] "
-            "values cannot contain newlines or null characters."
+            "[bold red]Invalid value:[/bold red] values cannot contain newlines or null characters."
         )
         raise typer.Exit(code=1)
 
@@ -1401,9 +1460,7 @@ def upgrade() -> None:
         tmp_path = Path(tmp.name)
 
     console.print(f"  Downloading {wheel_name}...")
-    ok, reason = download_wheel_with_verification(
-        wheel_url, tmp_path, github_repo, f"v{latest}"
-    )
+    ok, reason = download_wheel_with_verification(wheel_url, tmp_path, github_repo, f"v{latest}")
     if not ok:
         if reason == "mismatch":
             err_console.print(

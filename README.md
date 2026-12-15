@@ -106,10 +106,12 @@ Lupe CTI uses environment variables with the `LUPE_` prefix. You can set them in
 | `LUPE_OPENAI_API_KEY` | OpenAI API key | — |
 | `LUPE_ANTHROPIC_API_KEY` | Anthropic API key | — |
 | `LUPE_OPENROUTER_API_KEY` | OpenRouter API key | — |
+| `LUPE_OPENROUTER_MODEL` | OpenRouter model id (e.g. `deepseek/deepseek-chat`) | `anthropic/claude-sonnet-4-20250514` |
 | `LUPE_MISP_URL` | MISP instance URL | — |
 | `LUPE_MISP_KEY` | MISP API key | — |
 | `LUPE_VIRUSTOTAL_KEY` | VirusTotal API key | — |
 | `LUPE_ABUSEIPDB_KEY` | AbuseIPDB API key | — |
+| `LUPE_ABUSECH_KEY` | abuse.ch Auth-Key (MalwareBazaar, ThreatFox, URLhaus) | — |
 | `LUPE_SHODAN_KEY` | Shodan API key | — |
 | `LUPE_OTX_KEY` | AlienVault OTX key | — |
 | `LUPE_URLSCAN_KEY` | URLScan.io API key | — |
@@ -117,7 +119,9 @@ Lupe CTI uses environment variables with the `LUPE_` prefix. You can set them in
 | `LUPE_GREYNOISE_KEY` | GreyNoise API key | — |
 | `LUPE_IPQS_KEY` | IPQualityScore API key | — |
 | `LUPE_NUMVERIFY_KEY` | NumVerify API key | — |
-| `LUPE_SPAMHAUS_KEY` | Spamhaus API key | — |
+| `LUPE_SPAMHAUS_KEY` | Spamhaus pre-issued token (optional) | — |
+| `LUPE_SPAMHAUS_USERNAME` | Spamhaus API profile username — may be auto-generated (e.g. `abc12345@123456`), not necessarily your account email | — |
+| `LUPE_SPAMHAUS_PASSWORD` | Password shown when that API profile was created | — |
 | `LUPE_HYBRID_ANALYSIS_KEY` | Hybrid Analysis API key | — |
 | `LUPE_CENSYS_ID` | Censys API ID | — |
 | `LUPE_CENSYS_SECRET` | Censys API secret | — |
@@ -133,6 +137,7 @@ Lupe CTI stores its configuration in `~/.config/lupe/lupe.toml` (XDG-compliant).
 |---|---|---|
 | VirusTotal | Yes (limited) | [virustotal.com](https://www.virustotal.com/gui/join-us) |
 | AbuseIPDB | Yes | [abuseipdb.com](https://www.abuseipdb.com/register) |
+| abuse.ch (MalwareBazaar / ThreatFox / URLhaus) | Yes | [auth.abuse.ch](https://auth.abuse.ch/) |
 | Shodan | Yes (limited) | [shodan.io](https://account.shodan.io/register) |
 | OTX | Yes | [otx.alienvault.com](https://otx.alienvault.com/) |
 | URLScan | Yes | [urlscan.io](https://urlscan.io/user/signup/) |
@@ -146,6 +151,25 @@ Lupe CTI stores its configuration in `~/.config/lupe/lupe.toml` (XDG-compliant).
 | Anthropic | Paid | [console.anthropic.com](https://console.anthropic.com/) |
 | OpenRouter | Yes (limited) | [openrouter.ai](https://openrouter.ai/) |
 
+> **abuse.ch requires an Auth-Key since 30 June 2025.** One key covers MalwareBazaar, ThreatFox and URLhaus. Get it at [auth.abuse.ch](https://auth.abuse.ch/): sign in with GitHub or Google, connect at least one identity provider (a second one is recommended for recovery), then generate the Auth-Key from your profile. Without `LUPE_ABUSECH_KEY` those three plugins are not loaded at all — that is deliberate, because an unauthenticated request only returns `401 Unauthorized`.
+
+### Reading the output: failed source vs no data
+
+These two outcomes are different and the CLI now shows them apart:
+
+- **No data** — the source answered correctly and had nothing on this IOC. Nothing is printed; it is a legitimate result. A `404` counts here: it means the source does not know the indicator, not that the query was broken.
+- **Failed source** — the query itself failed. The `lupe enrich` output prints an extra table listing each failed source, its status and the reason. Three kinds are distinguished:
+  - `HTTP …` — the provider rejected the request: `401`/`403` (bad or missing key), `429` (rate limit), `5xx`.
+  - transport errors (`ConnectTimeout`, `ConnectError`, DNS failures) — reported without an HTTP status, because the request never completed.
+  - provider-level rejections inside a `200` response, for example `success: false` with `"You have insufficient credits"`. These carry the provider's own message.
+
+If you see no findings at all, check that extra table before assuming the IOC is clean: a rejected or rate-limited query produces no data either, and previously looked identical to a negative answer. Rate limits to watch: VirusTotal's free tier allows roughly 4 requests per minute, and EmailRep returns `429` once its free quota is used.
+
+```bash
+# A rate-limited or unauthenticated run now explains itself
+lupe enrich d37df9377ef430c21a3693e0ca5015006d4deb479588c68bc93ced4f7c1c6c70
+```
+
 ## Plugins
 
 ### Built-in (Free, No Key Required)
@@ -154,9 +178,6 @@ Lupe CTI stores its configuration in `~/.config/lupe/lupe.toml` (XDG-compliant).
 |---|---|---|
 | Whois | IP, Domain | WHOIS registration data |
 | IPInfo | IP | Geolocation and ASN data |
-| ThreatFox | IP, Domain, URL | IOC sharing by abuse.ch |
-| URLhaus | URL, Domain | Malicious URL feed by abuse.ch |
-| MalwareBazaar | Hash | Malware sample database by abuse.ch |
 | PhoneStatic | Phone | Phone number formatting and carrier |
 | WhatsMyName | Username | Username enumeration across platforms |
 | IPQuery | IP | IP geolocation and threat data |
@@ -165,11 +186,17 @@ Lupe CTI stores its configuration in `~/.config/lupe/lupe.toml` (XDG-compliant).
 | Holehe | Email | Account discovery by email |
 | Blocklist.de | IP | Blocklist aggregation |
 | crt.sh | Domain | Certificate transparency (Sectigo) |
+| Shodan InternetDB | IP | Open ports, CVEs, hostnames and tags (no key) |
+| RDAP | Domain, IP | Registration data over HTTPS (replaces whois) |
 
 ### Keyed (API Key Required)
 
 | Plugin | IOC Types | Env Var |
 |---|---|---|
+| MalwareBazaar | Hash | `LUPE_ABUSECH_KEY` |
+| ThreatFox | IP, Domain, URL, Hash | `LUPE_ABUSECH_KEY` |
+| URLhaus | URL, Domain, IP, Hash | `LUPE_ABUSECH_KEY` |
+| YARAify | Hash | `LUPE_ABUSECH_KEY` |
 | VirusTotal | IP, Domain, URL, Hash | `LUPE_VIRUSTOTAL_KEY` |
 | AbuseIPDB | IP | `LUPE_ABUSEIPDB_KEY` |
 | Shodan | IP | `LUPE_SHODAN_KEY` |
@@ -183,8 +210,8 @@ Lupe CTI stores its configuration in `~/.config/lupe/lupe.toml` (XDG-compliant).
 | Google Safe Browsing | URL, Domain | `LUPE_GOOGLESB_KEY` |
 | PhishTank | URL | `LUPE_PHISHTANK_KEY` |
 | Pulsedive | IP, Domain, URL | `LUPE_PULSEDIVE_KEY` |
-| Spamhaus | IP, Domain | `LUPE_SPAMHAUS_KEY` |
-| Hybrid Analysis | Hash, URL | `LUPE_HYBRID_ANALYSIS_KEY` |
+| Spamhaus | IP | `LUPE_SPAMHAUS_USERNAME` + `LUPE_SPAMHAUS_PASSWORD`, or `LUPE_SPAMHAUS_KEY` |
+| Hybrid Analysis | Hash (SHA256) | `LUPE_HYBRID_ANALYSIS_KEY` |
 | Censys | IP, Domain, Hash | `LUPE_CENSYS_ID` + `LUPE_CENSYS_SECRET` |
 
 ### Adding a Custom Plugin
@@ -229,7 +256,7 @@ Lupe CTI supports multiple LLM providers for AI-powered threat analysis. Set `LU
 | `ollama` | Local analysis, air-gapped environments | Free | Install Ollama, pull a model |
 | `openai` | High-quality analysis | Paid | Set `LUPE_OPENAI_API_KEY` |
 | `anthropic` | Detailed reasoning | Paid | Set `LUPE_ANTHROPIC_API_KEY` |
-| `openrouter` | Access to many models | Freemium | Set `LUPE_OPENROUTER_API_KEY` |
+| `openrouter` | Access to many models with a single key | Freemium | Set `LUPE_OPENROUTER_API_KEY` and `LUPE_OPENROUTER_MODEL` |
 
 ```bash
 # Example: Use OpenAI for analysis
@@ -240,7 +267,15 @@ lupe enrich 8.8.8.8
 # Example: Use local Ollama (default)
 export LUPE_LLM_PROVIDER=ollama
 lupe enrich 8.8.8.8
+
+# Example: Use OpenRouter (pick a model your account can access)
+export LUPE_LLM_PROVIDER=openrouter
+export LUPE_OPENROUTER_API_KEY=sk-or-v1-...
+export LUPE_OPENROUTER_MODEL=deepseek/deepseek-chat
+lupe enrich 8.8.8.8
 ```
+
+> **OpenRouter model ids get retired.** `LUPE_OPENROUTER_MODEL` must name a model your account can access; browse them at [openrouter.ai/models](https://openrouter.ai/models). If a request fails, the provider logs the HTTP status and the message OpenRouter returned (for example `No endpoints found for model`) instead of silently returning an empty analysis. If you see no AI analysis, check `lupe config show` for the resolved provider and model, then the logs for an `OpenRouter request failed` warning.
 
 ## MISP Integration
 
@@ -281,6 +316,17 @@ Lupe CTI processes untrusted network data (IOC values, API responses) and handle
 - Token-bucket rate limiter for plugin concurrency (`lupe/security/rate_limit.py`)
 - Pre-commit hooks: gitleaks (secrets), ruff (lint/format), bandit (security)
 - CI pipeline: bandit, pip-audit, mypy, CodeQL analysis
+
+### Credential storage
+
+API keys have exactly one store: the environment or `.env`. Nothing is duplicated into a second file, because two copies widen the attack surface and let a stale value win silently.
+
+- The desktop Settings panel writes to `.env` atomically (temporary file plus `os.replace`) and preserves every unrelated line and comment. A blank form field never deletes a stored key.
+- Before each write a timestamped backup is kept, and the file is restricted to `0600` where the platform supports it. Only variable names are ever logged, never values.
+- The panel never displays a stored secret back: `load_settings()` returns secret fields empty. To see *which* keys are configured, use `lupe config show` or `configured_fields()` in the app.
+- `lupe.toml` is no longer used for secrets. If you have one from an older version, its keys are ignored; move them into `.env`.
+- **Short-lived API tokens are cached between runs.** Providers such as Spamhaus issue a 24-hour JWT and ask clients to request only one per window, so the token is stored in `token-cache.json` inside the user config directory, not in the repository. The cache holds only the token — never the password — and its entry key is a salted hash, so the file does not reveal which account it belongs to. It is written `0600` and atomically; a corrupt or missing file simply means "log in again". On Windows POSIX modes do not apply, so these files rely on the per-user configuration directory (`%LOCALAPPDATA%`), which other users cannot read.
+- If you installed Lupe from a wheel while developing, run `pip install -e .` so the app runs the code in your working copy instead of a stale copy in `site-packages`.
 
 ### Reporting Vulnerabilities
 

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime, timezone
+from typing import Any
 
 _SEPARATOR = "=" * 72
 _SUBSEP = "-" * 72
 
 
-def export_case_to_txt(history: dict) -> str:
+def export_case_to_txt(history: Mapping[str, Any]) -> str:
     """Export a full case history to TXT format.
 
     Args:

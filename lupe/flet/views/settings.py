@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
+import functools
 import logging
-import os
-import sys
 
 import flet as ft
 
@@ -29,6 +28,11 @@ SIGNUP_URLS: dict[str, str] = {
     "misp": "https://www.misp-project.org/",
     "censys": "https://censys.io/register",
     "hybrid_analysis": "https://www.hybrid-analysis.com/signup",
+    "abusech": "https://auth.abuse.ch/",
+    "spamhaus": "https://www.spamhaus.org/",
+    "phishtank": "https://www.phishtank.com/register.php",
+    "pulsedive": "https://pulsedive.com/register",
+    "googlesb": "https://developers.google.com/safe-browsing/v4/get-started",
     "gemini": "https://aistudio.google.com/app/apikey",
 }
 
@@ -39,9 +43,11 @@ FIELDS: list[tuple[str, str, bool]] = [
     ("openai_key", "OpenAI API Key", True),
     ("anthropic_key", "Anthropic API Key", True),
     ("openrouter_key", "OpenRouter API Key", True),
+    ("openrouter_model", "OpenRouter Model (e.g. deepseek/deepseek-chat)", False),
     ("gemini_key", "Gemini API Key", True),
     ("virustotal_key", "VirusTotal Key", True),
     ("abuseipdb_key", "AbuseIPDB Key", True),
+    ("abusech_key", "abuse.ch Auth-Key (MalwareBazaar / ThreatFox / URLhaus / YARAify)", True),
     ("shodan_key", "Shodan Key", True),
     ("otx_key", "OTX Key", True),
     ("urlscan_key", "URLScan Key", True),
@@ -49,6 +55,13 @@ FIELDS: list[tuple[str, str, bool]] = [
     ("greynoise_key", "GreyNoise Key", True),
     ("ipqs_key", "IPQS Key", True),
     ("numverify_key", "NumVerify Key", True),
+    ("spamhaus_key", "Spamhaus Key", True),
+    ("spamhaus_username", "Spamhaus API Username (API profile, may be generated)", False),
+    ("spamhaus_password", "Spamhaus API Password (from the same profile)", True),
+    ("phishtank_key", "PhishTank Key", True),
+    ("pulsedive_key", "Pulsedive Key", True),
+    ("googlesb_key", "Google Safe Browsing Key", True),
+    ("emailrep_key", "EmailRep Key (optional)", True),
     ("misp_url", "MISP URL", False),
     ("misp_key", "MISP API Key", True),
     ("censys_id", "Censys ID", False),
@@ -57,11 +70,68 @@ FIELDS: list[tuple[str, str, bool]] = [
 ]
 
 
+async def open_signup_url(page: ft.Page, provider: str) -> None:
+    """Open a provider's signup page in the user's browser.
+
+    ``Page.launch_url`` is a coroutine: calling it without awaiting silently did
+    nothing, so the button looked dead. It is deprecated in favour of
+    ``UrlLauncher`` from Flet 0.90 onward; migrate then, with a GUI run.
+    """
+    url = SIGNUP_URLS.get(provider, "")
+    if not url:
+        return
+    await page.launch_url(url)
+
+
 def _get_config_path() -> str:
-    """Return the path to the Lupe TOML config file."""
+    """Legacy TOML path.
+
+    Kept only so older builds keep importing; secrets are no longer written
+    there because nothing in the application reads that file. ``.env`` and the
+    environment are the single source of truth.
+    """
     from lupe.config import get_config_dir
 
     return str(get_config_dir() / "lupe.toml")
+
+
+# Field key -> environment variable. Secrets live only in .env / the environment.
+FIELD_ENV_VARS: dict[str, str] = {
+    "llm_provider": "LUPE_LLM_PROVIDER",
+    "ollama_url": "LUPE_OLLAMA_BASE_URL",
+    "openai_key": "LUPE_OPENAI_API_KEY",
+    "anthropic_key": "LUPE_ANTHROPIC_API_KEY",
+    "openrouter_key": "LUPE_OPENROUTER_API_KEY",
+    "openrouter_model": "LUPE_OPENROUTER_MODEL",
+    "gemini_key": "LUPE_GEMINI_API_KEY",
+    "virustotal_key": "LUPE_VIRUSTOTAL_KEY",
+    "abuseipdb_key": "LUPE_ABUSEIPDB_KEY",
+    "abusech_key": "LUPE_ABUSECH_KEY",
+    "shodan_key": "LUPE_SHODAN_KEY",
+    "otx_key": "LUPE_OTX_KEY",
+    "urlscan_key": "LUPE_URLSCAN_KEY",
+    "hibp_key": "LUPE_HIBP_KEY",
+    "greynoise_key": "LUPE_GREYNOISE_KEY",
+    "ipqs_key": "LUPE_IPQS_KEY",
+    "numverify_key": "LUPE_NUMVERIFY_KEY",
+    "spamhaus_key": "LUPE_SPAMHAUS_KEY",
+    "spamhaus_username": "LUPE_SPAMHAUS_USERNAME",
+    "spamhaus_password": "LUPE_SPAMHAUS_PASSWORD",
+    "phishtank_key": "LUPE_PHISHTANK_KEY",
+    "pulsedive_key": "LUPE_PULSEDIVE_KEY",
+    "googlesb_key": "LUPE_GOOGLESB_KEY",
+    "emailrep_key": "LUPE_EMAILREP_KEY",
+    "misp_url": "LUPE_MISP_URL",
+    "misp_key": "LUPE_MISP_KEY",
+    "censys_id": "LUPE_CENSYS_ID",
+    "censys_secret": "LUPE_CENSYS_SECRET",
+    "hybrid_analysis_key": "LUPE_HYBRID_ANALYSIS_KEY",
+}
+
+# Field key -> Settings attribute, where the names differ.
+_FIELD_ATTR: dict[str, str] = {
+    "ollama_url": "ollama_base_url",
+}
 
 
 def validate_key_format(provider: str, value: str) -> bool:
@@ -93,57 +163,60 @@ def validate_key_format(provider: str, value: str) -> bool:
 
 
 def save_settings(settings: dict[str, str]) -> None:
-    """Save settings dict to TOML config file with restrictive permissions.
+    """Persist settings to `.env`, the single store for credentials.
 
-    Creates parent directories if needed.
-    On Unix, sets file permissions to 600 (owner read/write only).
+    Secrets used to be written to ``lupe.toml``, which nothing in the
+    application reads: the panel looked like it stored keys that the enrichment
+    pipeline never saw. Values are merged atomically, never echoed back, and the
+    file is permission-restricted.
     """
-    config_path_str = _get_config_path()
-    from pathlib import Path
+    from lupe.env_file import default_env_path, update_env_file
 
-    config_path = Path(config_path_str)
-    config_path.parent.mkdir(parents=True, exist_ok=True)
+    updates: dict[str, str] = {}
+    for field, value in settings.items():
+        env_var = FIELD_ENV_VARS.get(field)
+        if env_var is None:
+            logger.warning("Ignoring unknown setting: %s", field)
+            continue
+        if not value or not str(value).strip():
+            continue  # a blank field must never erase a stored secret
+        updates[env_var] = str(value).strip()
 
-    # Filter out empty values
-    clean = {k: v for k, v in settings.items() if v}
+    update_env_file(default_env_path(), updates)
 
-    # Write TOML
-    lines = ["# Lupe CTI configuration", "# Generated by lupe-desktop", ""]
-    for key, value in sorted(clean.items()):
-        escaped = value.replace('"', '\\"')
-        lines.append(f'{key} = "{escaped}"')
 
-    config_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+def configured_fields() -> set[str]:
+    """Return the fields that already hold a value, without exposing values."""
+    from lupe.config import get_settings
 
-    # Set restrictive permissions on Unix
-    if sys.platform != "win32":
-        try:
-            os.chmod(config_path, 0o600)
-        except OSError:
-            logger.warning("Could not set permissions on %s", config_path)
+    current = get_settings()
+    configured: set[str] = set()
+    for field, _label, _is_secret in FIELDS:
+        attr = _FIELD_ATTR.get(field, field)
+        if getattr(current, attr, None):
+            configured.add(field)
+    return configured
 
 
 def load_settings() -> dict[str, str]:
-    """Load settings from the TOML config file.
+    """Return the non-secret settings currently in effect.
 
-    Returns an empty dict if the file doesn't exist.
+    Secret fields are deliberately returned EMPTY: the desktop app must never
+    display a stored credential back to the screen (or into a screenshot, or a
+    crash report). Use :func:`configured_fields` to show whether one is set.
     """
-    config_path_str = _get_config_path()
-    from pathlib import Path
+    from lupe.config import get_settings
 
-    config_path = Path(config_path_str)
-    if not config_path.exists():
-        return {}
-
-    try:
-        from lupe.compat import tomllib
-
-        with open(config_path, "rb") as f:
-            data = tomllib.load(f)
-        return {k: str(v) for k, v in data.items() if isinstance(v, str | int | float | bool)}
-    except Exception:
-        logger.warning("Failed to load config from %s", config_path, exc_info=True)
-        return {}
+    current = get_settings()
+    values: dict[str, str] = {}
+    for field, _label, is_secret in FIELDS:
+        if is_secret:
+            continue
+        attr = _FIELD_ATTR.get(field, field)
+        value = getattr(current, attr, None)
+        if value:
+            values[field] = str(value)
+    return values
 
 
 def build_settings_view(page: ft.Page) -> ft.Control:
@@ -161,13 +234,11 @@ def build_settings_view(page: ft.Page) -> ft.Control:
     # Track input controls by key
     inputs: dict[str, ft.TextField] = {}
 
-    def on_signup_click(e: ft.ControlEvent, provider: str) -> None:
-        """Open signup URL in browser."""
-        url = SIGNUP_URLS.get(provider, "")
-        if url:
-            page.launch_url(url)
+    async def on_signup_click(e: object, provider: str) -> None:
+        """Open the provider's signup page in the browser."""
+        await open_signup_url(page, provider)
 
-    def on_save_click(e: ft.ControlEvent) -> None:
+    def on_save_click() -> None:
         """Save all settings."""
         settings: dict[str, str] = {}
         for key, _, _ in FIELDS:
@@ -179,7 +250,7 @@ def build_settings_view(page: ft.Page) -> ft.Control:
         status_text.color = MATRIX_GREEN
         page.update()
 
-    def on_test_click(e: ft.ControlEvent) -> None:
+    def on_test_click() -> None:
         """Validate key formats."""
         invalid = []
         for key, label, _ in FIELDS:
@@ -209,8 +280,12 @@ def build_settings_view(page: ft.Page) -> ft.Control:
     ]
 
     llm_keys = {
-        "llm_provider", "ollama_url", "openai_key",
-        "anthropic_key", "openrouter_key", "gemini_key",
+        "llm_provider",
+        "ollama_url",
+        "openai_key",
+        "anthropic_key",
+        "openrouter_key",
+        "gemini_key",
     }
     misp_keys = {"misp_url", "misp_key", "censys_id", "censys_secret", "hybrid_analysis_key"}
 
@@ -227,7 +302,7 @@ def build_settings_view(page: ft.Page) -> ft.Control:
                     tooltip=f"Get a key: {SIGNUP_URLS[base_name]}",
                     icon_color=CYAN,
                     icon_size=18,
-                    on_click=lambda e, p=base_name: on_signup_click(e, p),
+                    on_click=functools.partial(on_signup_click, provider=base_name),
                 )
             )
 

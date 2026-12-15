@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-from lupe.enrichment.base import EnrichmentPlugin
+from lupe.enrichment.base import EnrichmentPlugin, report_plugin_failure
 from lupe.models import IOC, EnrichmentResult, IOCType, Severity
 
 logger = logging.getLogger(__name__)
@@ -75,7 +75,9 @@ class IPQSPlugin(EnrichmentPlugin):
         data: dict = response.json()
 
         if data.get("success") is not True:
-            logger.debug("IPQS success=False for %s: %s", ioc.value, data)
+            message = data.get("message") or "the API rejected the query"
+            logger.debug("IPQS success=False for %s: %s", ioc.value, message)
+            report_plugin_failure(f"IPQS: {message}")
             return None
 
         fraud_score = data.get("fraud_score", 0)
@@ -162,6 +164,9 @@ class IPQSPhonePlugin(EnrichmentPlugin):
             return None
         data: dict = response.json()
         if data.get("success") is not True:
+            message = data.get("message") or "the API rejected the query"
+            logger.debug("IPQS Phone success=False for %s: %s", ioc.value, message)
+            report_plugin_failure(f"IPQS Phone: {message}")
             return None
 
         fraud_score = data.get("fraud_score", 0)

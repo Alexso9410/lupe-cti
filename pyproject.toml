@@ -7,7 +7,7 @@ packages = ["lupe"]
 
 [project]
 name = "lupe-cti"
-version = "1.1.0"
+version = "1.2.0"
 description = "Cyber Threat Intelligence CLI for OSINT, Forensics & Incident Response"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -43,7 +43,7 @@ dependencies = [
     "reportlab>=4.0",
     "phonenumbers>=8.13.0",
     "platformdirs>=4.0",
-    "flet>=0.21",
+    "flet>=0.21,<1.0",
     "packaging>=21.0",
 ]
 
@@ -60,6 +60,8 @@ dev = [
     "pyyaml>=6.0",
     "ruff>=0.5.0",
     "mypy>=1.10",
+    # The DOCX export tests import python-docx; the CI installs only .[dev].
+    "python-docx>=1.1.0",
 ]
 docx = [
     "python-docx>=1.1.0",

@@ -32,30 +32,16 @@ def _coerce_list(value: object) -> list[str]:
 
 
 def _run_whois(ioc_value: str) -> dict:
-    import os
-    import sys
+    """Run a WHOIS lookup with the library's own error logging disabled.
 
-    # python-whois prints transient socket errors directly to stderr (not via
-    # exceptions). Suppress that noise while the lookup runs; a failed lookup
-    # still returns an all-None dict, which the caller handles.
-    saved_stderr_fd = os.dup(2) if sys.platform == "win32" else None
-    try:
-        if sys.platform == "win32":
-            devnull_fd = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(devnull_fd, 2)
-            w = whois.whois(ioc_value)
-            assert saved_stderr_fd is not None
-            os.dup2(saved_stderr_fd, 2)
-            os.close(devnull_fd)
-        else:
-            w = whois.whois(ioc_value)
-    finally:
-        if saved_stderr_fd is not None:
-            try:
-                os.dup2(saved_stderr_fd, 2)
-                os.close(saved_stderr_fd)
-            except OSError:
-                pass
+    ``python-whois`` reports transient socket failures through its ``whois.whois``
+    logger at ERROR level, which used to leak to stderr as noise (and, around
+    interpreter shutdown, as a logging-handler failure). Redirecting file
+    descriptor 2 around the call was both fragile and process-wide: it swallowed
+    every other plugin's output for the duration of the lookup. ``quiet=True``
+    silences it at the source instead.
+    """
+    w = whois.whois(ioc_value, quiet=True)
 
     return {
         "registrar": w.registrar,
