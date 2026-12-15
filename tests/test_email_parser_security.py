@@ -7,8 +7,11 @@ Covers the AI Scan alerts remediated in the ai-scan-alerts ODD feature:
 - S3 (alert #13): URLs from HTML anchor href / src attributes must be
   preserved even when a text/plain alternative exists.
 - S4 (alert #21): Authentication-Results are only trusted when the
-  authserv-id belongs to a trusted receiving server identity; Received-SPF
-  is not trusted without an established source either.
+  authserv-id belongs to a trusted receiving server identity configured
+  OUTSIDE the message (LUPE_TRUSTED_AUTHSERV_IDS or the explicit
+  parse_eml parameter); Received-SPF is not trusted without an
+  established source either. By default nothing is trusted (R3-001):
+  the message is never its own trust anchor.
 - S5 (alert #18): HTML tag stripping must not take quadratic CPU on a
   body with many unclosed '<' characters.
 - S6 (alert #22): named inline parts and parts without disposition must
@@ -22,6 +25,9 @@ import hashlib
 import time
 from pathlib import Path
 
+import pytest
+
+from lupe.config import get_settings
 from lupe.email_analyzer import compute_phishing_score
 from lupe.email_parser import _strip_html_tags, parse_eml
 
@@ -274,11 +280,9 @@ class TestAuthResultsTrust:
             "\r\n"
             "Body text\r\n"
         )
-        # With a configured trusted set the identity derivation is
-        # suppressed and the receiving hop ("untrusted.example") is not
-        # one of them, so Received-SPF stays untrusted. (The default path,
-        # which derives its identity from the topmost ``by`` host, accepts
-        # this verdict — pinned by TestDefaultPathDerivedTrust.)
+        # The receiving hop ("untrusted.example") is not in the configured
+        # trusted set, so Received-SPF stays untrusted. By default nothing
+        # is trusted either — pinned by TestDefaultTrustsNothing.
         parsed = _parse(tmp_path, raw, trusted_authserv_ids={"mx.local.example"})
         assert parsed.auth.spf == "none"
 
@@ -309,12 +313,28 @@ class TestAuthResultsTrust:
         assert parsed.auth.spf == "none"
 
 
-class TestDefaultPathDerivedTrust:
-    def test_default_path_accepts_ar_from_topmost_received_by_host(self, tmp_path: Path) -> None:
+TRUSTED_ID = "mx.local.example"
+
+
+@pytest.fixture
+def configured_trusted_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point LUPE_TRUSTED_AUTHSERV_IDS at the deployment's own MX identity."""
+    monkeypatch.setenv("LUPE_TRUSTED_AUTHSERV_IDS", TRUSTED_ID)
+    get_settings.cache_clear()
+    yield
+    # Empty the cache before monkeypatch restores the env var so the next
+    # test recomputes settings without the fixture's value.
+    get_settings.cache_clear()
+
+
+class TestConfiguredTrustAnchor:
+    """S4: the trust anchor is configured outside the message under analysis."""
+
+    def test_configured_id_accepts_genuine_results(
+        self, tmp_path: Path, configured_trusted_ids: None
+    ) -> None:
         raw = (
             "From: Alice <alice@bank.example>\r\n"
-            "Received: from mail.bank.example by mx.local.example;"
-            " Mon, 1 Jan 2024 12:00:00 +0000\r\n"
             "Authentication-Results: mx.local.example;"
             " spf=pass smtp.mailfrom=bank.example\r\n"
             " dkim=pass header.d=bank.example dmarc=pass\r\n"
@@ -328,11 +348,11 @@ class TestDefaultPathDerivedTrust:
         assert parsed.auth.dkim_domain == "bank.example"
         assert parsed.auth.dmarc == "pass"
 
-    def test_default_path_ignores_ar_from_other_authserv_id(self, tmp_path: Path) -> None:
+    def test_configured_id_ignores_other_authserv_id(
+        self, tmp_path: Path, configured_trusted_ids: None
+    ) -> None:
         raw = (
             "From: Alice <alice@bank.example>\r\n"
-            "Received: from mail.bank.example by mx.local.example;"
-            " Mon, 1 Jan 2024 12:00:00 +0000\r\n"
             "Authentication-Results: mx.attacker.example;"
             " spf=pass dkim=pass dmarc=pass\r\n"
             "\r\n"
@@ -343,11 +363,11 @@ class TestDefaultPathDerivedTrust:
         assert parsed.auth.dkim == "none"
         assert parsed.auth.dmarc == "none"
 
-    def test_default_path_spf_fail_still_penalizes_the_score(self, tmp_path: Path) -> None:
+    def test_configured_spf_fail_still_penalizes_the_score(
+        self, tmp_path: Path, configured_trusted_ids: None
+    ) -> None:
         raw = (
             "From: Alice <alice@bank.example>\r\n"
-            "Received: from mail.bank.example by mx.local.example;"
-            " Mon, 1 Jan 2024 12:00:00 +0000\r\n"
             "Authentication-Results: mx.local.example; spf=fail\r\n"
             "\r\n"
             "Body text\r\n"
@@ -357,17 +377,63 @@ class TestDefaultPathDerivedTrust:
         score = compute_phishing_score(parsed, parsed.body_text)
         assert score.breakdown.get("spf_fail") == 2.0
 
-    def test_default_path_received_spf_from_topmost_by_host(self, tmp_path: Path) -> None:
+    def test_explicit_parameter_beats_configuration(
+        self, tmp_path: Path, configured_trusted_ids: None
+    ) -> None:
         raw = (
             "From: Alice <alice@bank.example>\r\n"
-            "Received: from mail.bank.example by mx.local.example;"
+            "Authentication-Results: mx.other.example; spf=pass\r\n"
+            "Authentication-Results: mx.local.example; spf=fail\r\n"
+            "\r\n"
+            "Body text\r\n"
+        )
+        parsed = _parse(tmp_path, raw, trusted_authserv_ids={"mx.other.example"})
+        assert parsed.auth.spf == "pass"
+
+
+class TestDefaultTrustsNothing:
+    """S4 / R3-001: by default nothing is trusted — the message under
+    analysis is never its own trust anchor."""
+
+    def test_message_supplied_by_host_is_not_a_trust_anchor(self, tmp_path: Path) -> None:
+        raw = (
+            "From: Alice <alice@bank.example>\r\n"
+            "Received: from mail.bank.example by attacker.example;"
+            " Mon, 1 Jan 2024 12:00:00 +0000\r\n"
+            "Authentication-Results: attacker.example;"
+            " spf=pass dkim=pass dmarc=pass\r\n"
+            "\r\n"
+            "Body text\r\n"
+        )
+        parsed = _parse(tmp_path, raw)
+        assert parsed.auth.spf == "none"
+        assert parsed.auth.dkim == "none"
+        assert parsed.auth.dmarc == "none"
+
+    def test_message_supplied_received_spf_never_trusted(self, tmp_path: Path) -> None:
+        raw = (
+            "From: Alice <alice@bank.example>\r\n"
+            "Received: from mail.bank.example by attacker.example;"
             " Mon, 1 Jan 2024 12:00:00 +0000\r\n"
             "Received-SPF: pass (sender IP is trusted)\r\n"
             "\r\n"
             "Body text\r\n"
         )
         parsed = _parse(tmp_path, raw)
-        assert parsed.auth.spf == "pass"
+        assert parsed.auth.spf == "none"
+
+    def test_message_without_received_chain_reports_none(self, tmp_path: Path) -> None:
+        raw = (
+            "From: Alice <alice@bank.example>\r\n"
+            "Authentication-Results: anything.example;"
+            " spf=pass dkim=pass dmarc=pass\r\n"
+            "\r\n"
+            "Body text\r\n"
+        )
+        parsed = _parse(tmp_path, raw)
+        assert parsed.auth.spf == "none"
+        assert parsed.auth.dkim == "none"
+        assert parsed.auth.dmarc == "none"
 
 
 # ---------------------------------------------------------------------------
