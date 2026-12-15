@@ -7,11 +7,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-try:
-    from docx import Document
-except ImportError:
-    Document = None  # type: ignore[assignment]
-
 if TYPE_CHECKING:
     # ``docx.Document`` is a factory function, not the class, so it is not a
     # valid type annotation; the class lives in ``docx.document``.
@@ -20,10 +15,20 @@ if TYPE_CHECKING:
 
 def _require_docx() -> None:
     """Raise a friendly error if python-docx is not installed."""
-    if Document is None:
+    try:
+        import docx  # noqa: F401
+    except ImportError as exc:
         raise ImportError(
             "python-docx is required for DOCX export. Install with: pip install lupe-cti[docx]"
-        )
+        ) from exc
+
+
+def _new_document() -> DocxDocument:
+    """Create a document, importing python-docx only when it is needed."""
+    _require_docx()
+    from docx import Document
+
+    return Document()
 
 
 def _add_ioc_added_section(doc: DocxDocument, events: list[dict]) -> None:
@@ -86,8 +91,7 @@ def export_case_to_docx(history: Mapping[str, Any], output_path: Path) -> Path:
     Returns:
         Path to the written file.
     """
-    _require_docx()
-    doc = Document()
+    doc = _new_document()
     case = history.get("case", {})
     stats = history.get("stats", {})
     iocs = history.get("iocs", [])
@@ -151,8 +155,7 @@ def export_ioc_to_docx(ioc_data: dict, case_info: dict | None, output_path: Path
     Returns:
         Path to the written file.
     """
-    _require_docx()
-    doc = Document()
+    doc = _new_document()
     ioc = ioc_data.get("ioc", {})
     events = ioc_data.get("events", [])
 

@@ -43,7 +43,7 @@ dependencies = [
     "reportlab>=4.0",
     "phonenumbers>=8.13.0",
     "platformdirs>=4.0",
-    "flet>=0.21",
+    "flet>=0.21,<1.0",
     "packaging>=21.0",
 ]
 
