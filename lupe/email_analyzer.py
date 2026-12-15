@@ -137,6 +137,13 @@ _EXECUTABLE_EXTENSIONS = {
     ".img",
 }
 
+# S8 (cwe-400) — Cap de IOCs enriquecidos por análisis de email.
+# Un body manipulado puede traer cientos de URLs/domains distintos; enriquecer
+# todos a la vez crea un límite de concurrencia y clientes HTTP por IOC,
+# permitiendo miles de requests salientes con un solo email. 25 IOCs cubre el
+# caso forense típico y acota el fan-out concurrente por análisis.
+_MAX_ENRICHMENT_IOCS = 25
+
 _PHISHING_SYSTEM_PROMPT = """\
 Sos un analista forense especializado en ingeniería social y phishing.
 Tu tarea es analizar un email sospechoso y producir una evaluación estructurada.
@@ -366,6 +373,23 @@ def compute_phishing_score(parsed: ParsedEmail, body: str) -> PhishingScore:
 # ---------------------------------------------------------------------------
 
 
+def _domain_only(value: str | None) -> str | None:
+    """Reduce un valor de autenticación (S7) a su parte de dominio.
+
+    ``smtp.mailfrom=`` comúnmente contiene una dirección de mailbox completa
+    (p.ej. ``user@example.com``) y a veces entre ángulos
+    (``<user@example.com>``). La mailbox completa nunca se envía al LLM:
+    se extrae únicamente el dominio, tanto si ``llm_redact_pii`` está
+    activado como desactivado.
+    """
+    if value is None:
+        return None
+    cleaned = value.strip().strip("<>").strip()
+    if "@" in cleaned:
+        cleaned = cleaned.rsplit("@", 1)[1]
+    return cleaned or None
+
+
 def _build_phishing_user_message(
     parsed: ParsedEmail,
     score: PhishingScore,
@@ -422,11 +446,16 @@ def _build_phishing_user_message(
             if value:
                 lines.append(f"{header_name}: {value}")
 
+    # S7 (cwe-359) — smtp.mailfrom puede traer la mailbox completa; al LLM
+    # solo se le envía el dominio, independientemente de llm_redact_pii.
+    spf_domain_for_llm = _domain_only(auth.spf_domain)
+    dkim_domain_for_llm = _domain_only(auth.dkim_domain)
     lines += [
         "",
         "=== AUTENTICACIÓN ===",
-        f"SPF:   {auth.spf}" + (f" (dominio: {auth.spf_domain})" if auth.spf_domain else ""),
-        f"DKIM:  {auth.dkim}" + (f" (dominio: {auth.dkim_domain})" if auth.dkim_domain else ""),
+        f"SPF:   {auth.spf}" + (f" (dominio: {spf_domain_for_llm})" if spf_domain_for_llm else ""),
+        f"DKIM:  {auth.dkim}"
+        + (f" (dominio: {dkim_domain_for_llm})" if dkim_domain_for_llm else ""),
         f"DMARC: {auth.dmarc}",
         "",
         f"=== SCORE PRE-IA: {score.total:.1f}/10 ===",
@@ -697,7 +726,12 @@ async def analyze_email(
             results = []
         return ioc.value, results
 
-    enrichment_pairs = await asyncio.gather(*(_enrich_one(ioc) for ioc in iocs_found))
+    # S8 (cwe-400) — Acotar el fan-out de enriquecimiento: un email puede
+    # contener cientos de IOCs distintos y cada uno inicia su propio límite
+    # de concurrencia y clientes HTTP. Solo se enriquecen los primeros
+    # _MAX_ENRICHMENT_IOCS; la detección (iocs_found) no se trunca.
+    iocs_to_enrich = iocs_found[:_MAX_ENRICHMENT_IOCS]
+    enrichment_pairs = await asyncio.gather(*(_enrich_one(ioc) for ioc in iocs_to_enrich))
     enrichments: dict[str, list[EnrichmentResult]] = dict(enrichment_pairs)
 
     # 5. Análisis IA (opcional)
