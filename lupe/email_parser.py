@@ -715,13 +715,14 @@ def _extract_body(msg: email.message.Message) -> str:
     # Preserve HTML-only destinations (anchor href, img src) even when the
     # visible text came from a text/plain alternative (S3 / alert #13).
     if html_content:
-        seen: set[str] = set()
-        extra: list[str] = []
-        for url in _extract_html_urls(html_content):
-            if url in base_text or url in seen:
-                continue
-            seen.add(url)
-            extra.append(url)
+        # Dedupe first and scan only the bounded text so the work stays
+        # linear however large the plain-text part or the URL list is (R4-002).
+        base_text = base_text[:MAX_BODY_LENGTH]
+        extra = [
+            url
+            for url in dict.fromkeys(_extract_html_urls(html_content))
+            if url not in base_text
+        ]
         if extra:
             url_block = "\n" + "\n".join(extra)
             # Reserve room for the URL block so it survives the final

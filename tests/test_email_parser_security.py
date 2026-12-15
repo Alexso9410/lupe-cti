@@ -583,3 +583,30 @@ class TestNamedAndInlineAttachments:
         assert att.filename == "archive.zip"
         assert att.is_executable is True
         assert att.sha256 == hashlib.sha256(payload).hexdigest()
+
+
+class TestHtmlUrlScanIsBounded:
+    """R4-002: HTML URL merge must stay linear with a huge text/plain part."""
+
+    def test_large_plain_text_with_many_repeated_html_urls(self, tmp_path: Path) -> None:
+        plain = "lorem ipsum dolor sit amet " * 100_000
+        repeated = (
+            '<a href="https://dup.example/p">x</a><img src="https://dup.example/p">'
+        ) * 5000
+        html = f'<a href="https://only-html.example/login">go</a>{repeated}'
+        raw = (
+            "From: Alice <alice@bank.example>\r\n"
+            "MIME-Version: 1.0\r\n"
+            'Content-Type: multipart/alternative; boundary="B"\r\n'
+            "\r\n"
+            "--B\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+            f"{plain}\r\n"
+            "--B\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
+            f"{html}\r\n"
+            "--B--\r\n"
+        )
+        start = time.perf_counter()
+        parsed = _parse(tmp_path, raw)
+        assert time.perf_counter() - start < 5
+        assert "https://only-html.example/login" in parsed.body_text
+        assert parsed.body_text.count("https://dup.example/p") == 1

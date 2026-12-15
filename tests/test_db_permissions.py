@@ -99,3 +99,41 @@ def test_db_still_initializes_and_stores(tmp_path):
         assert db.get_case(case_id) is not None
     finally:
         db.close()
+
+
+def test_preexisting_parent_dir_keeps_its_permissions(tmp_path):
+    """A parent directory that already existed must not be chmod'ed (R4-001)."""
+    if os.name == "nt":
+        pytest.skip(_SKIP_WINDOWS)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o755)
+    path = shared / "test.db"
+    Database(str(path)).close()
+    assert stat.S_IMODE(os.stat(shared).st_mode) == 0o755
+    assert stat.S_IMODE(os.stat(path).st_mode) == _FILE_MODE
+
+
+def test_only_directories_created_by_database_are_restricted(tmp_path, monkeypatch):
+    """The constructor asks to restrict the parent only if it created it."""
+    calls: list[bool] = []
+    monkeypatch.setattr(
+        Database,
+        "_restrict_permissions",
+        staticmethod(lambda path, restrict_parent=True: calls.append(restrict_parent)),
+    )
+    existing = tmp_path / "existing"
+    existing.mkdir()
+    Database(str(existing / "a.db")).close()
+    Database(str(tmp_path / "fresh" / "b.db")).close()
+    assert calls == [False, True]
+
+
+def test_restrict_parent_false_leaves_parent_untouched(tmp_path, monkeypatch):
+    path = tmp_path / "test.db"
+    path.touch()
+    monkeypatch.setattr(os, "name", "posix")
+    requested: list[tuple[Path, int]] = []
+    monkeypatch.setattr(os, "chmod", lambda p, mode, *a, **k: requested.append((p, mode)))
+    Database._restrict_permissions(path, restrict_parent=False)
+    assert requested == [(path, _FILE_MODE)]

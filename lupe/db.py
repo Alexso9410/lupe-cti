@@ -98,27 +98,32 @@ class Database:
 
     def __init__(self, db_path: str) -> None:
         resolved = Path(db_path).expanduser()
+        parent_existed = resolved.parent.exists()
         resolved.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(resolved), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
-        self._restrict_permissions(resolved)
+        # Only a directory this code created is ours to restrict (R4-001).
+        self._restrict_permissions(resolved, restrict_parent=not parent_existed)
         self._migrate()
 
     @staticmethod
-    def _restrict_permissions(path: Path) -> None:
+    def _restrict_permissions(path: Path, restrict_parent: bool = True) -> None:
         """Restrict the database file and its parent directory to the owner.
 
         Stored IOC data and case notes must not be readable by other local
-        users: on POSIX the parent directory is chmod 0700 and the database
-        file 0600. On Windows POSIX modes are not meaningful (os.chmod only
+        users: on POSIX the database file is chmod 0600 and, when
+        ``restrict_parent`` is set (the directory was created by us), the
+        parent directory 0700; pre-existing directories are never changed.
+        On Windows POSIX modes are not meaningful (os.chmod only
         toggles the read-only bit), so protection relies on the per-user data
         directory ACL, as in lupe/token_cache.py.
         """
         if os.name == "nt":
             return
         try:
-            path.parent.chmod(0o700)
+            if restrict_parent:
+                path.parent.chmod(0o700)
             path.chmod(0o600)
         except OSError:
             logger.warning(
