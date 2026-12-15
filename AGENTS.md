@@ -93,6 +93,7 @@ Key settings:
 - `LUPE_OLLAMA_BASE_URL` / `LUPE_OLLAMA_MODEL` — Ollama backend
 - `LUPE_LLM_PROVIDER` — Provider selection (ollama/openai/anthropic/openrouter)
 - `LUPE_DB_PATH` — SQLite path (default: XDG data dir)
+- `LUPE_TRUSTED_AUTHSERV_IDS` — Comma-separated trusted Authentication-Results authserv-ids; empty (default) trusts no SPF/DKIM/DMARC verdict from Authentication-Results or Received-SPF headers
 - One env var per API key (e.g., `LUPE_VIRUSTOTAL_KEY`)
 
 ### MISP Integration (`lupe/integrations/misp.py`)
