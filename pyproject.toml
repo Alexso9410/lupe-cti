@@ -60,6 +60,8 @@ dev = [
     "pyyaml>=6.0",
     "ruff>=0.5.0",
     "mypy>=1.10",
+    # The DOCX export tests import python-docx; the CI installs only .[dev].
+    "python-docx>=1.1.0",
 ]
 docx = [
     "python-docx>=1.1.0",

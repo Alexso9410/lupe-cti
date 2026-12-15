@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **CI: `python-docx` added to the `dev` extra and `pip` upgraded before `pip-audit`.** The DOCX export tests import python-docx while the workflow installs only `.[dev]`, so ten tests failed in any clean environment (pre-existing, unrelated to this branch). The Security job also audited the runner's bundled pip, which reported twelve known pip vulnerabilities; the job now runs `python -m pip install --upgrade pip` first, after which `pip-audit` reports no known vulnerabilities.
 - **Dependency: `flet` is constrained to `<1.0`.** The package declared `flet>=0.21` with no upper bound, so a clean install (and the CI matrix) picked flet 1.1.4, where `ft.Colors.WHITE70` and other constants were renamed and the deprecated controls this UI uses were removed: 73 tests failed and 30 errored at collection. The desktop UI is written against Flet 0.x (verified on 0.85.3); migrating to the 1.x API is a separate task.
 - **MalwareBazaar, ThreatFox and URLhaus now require an abuse.ch Auth-Key.** abuse.ch made authentication mandatory on 2025-06-30; the plugins were still sending no credentials, so every request was answered with `401 Unauthorized`. They now send the `Auth-Key` header and are only loaded when `LUPE_ABUSECH_KEY` is configured. These three moved from *free, no key required* to *keyed*.
 
