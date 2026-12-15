@@ -35,17 +35,37 @@ app = typer.Typer(
 )
 
 
+def _version_callback(value: bool) -> None:
+    """Print the installed version and exit. There was no --version flag."""
+    if not value:
+        return
+    from lupe import __version__
+
+    typer.echo(f"lupe {__version__}")
+    raise typer.Exit()
+
+
 @app.callback()
 def _main_callback(
     verbose: Annotated[
         bool,
         typer.Option("--verbose", "-v", help="Show detailed error information for debugging."),
     ] = False,
+    version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            callback=_version_callback,
+            is_eager=True,
+            help="Show the installed version and exit.",
+        ),
+    ] = False,
 ) -> None:
     """Set up logging level based on verbose flag."""
     setup_logging("DEBUG" if verbose else "INFO")
     if verbose:
         logger.debug("Verbose mode enabled")
+
 
 config_app = typer.Typer(help="Manage API keys and configuration.")
 app.add_typer(config_app, name="config")
@@ -1119,8 +1139,7 @@ def config_set(
     # Validate value: no control characters
     if "\x00" in value or "\r\n" in value or "\n" in value:
         err_console.print(
-            "[bold red]Invalid value:[/bold red] "
-            "values cannot contain newlines or null characters."
+            "[bold red]Invalid value:[/bold red] values cannot contain newlines or null characters."
         )
         raise typer.Exit(code=1)
 
@@ -1441,9 +1460,7 @@ def upgrade() -> None:
         tmp_path = Path(tmp.name)
 
     console.print(f"  Downloading {wheel_name}...")
-    ok, reason = download_wheel_with_verification(
-        wheel_url, tmp_path, github_repo, f"v{latest}"
-    )
+    ok, reason = download_wheel_with_verification(wheel_url, tmp_path, github_repo, f"v{latest}")
     if not ok:
         if reason == "mismatch":
             err_console.print(

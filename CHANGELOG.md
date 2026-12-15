@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-15
 
 ### Added
 
@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`lupe --version` did not exist.** Running it printed Typer's "No such option" error panel. There is now a `--version` flag, and `lupe.__version__` is derived from the installed package metadata instead of a hardcoded string that had drifted (the package claimed 1.0.0 while `pyproject.toml` said 1.1.0). Run `pip install -e .` after bumping the version so the metadata matches.
 - **Hybrid Analysis was dead for current API keys.** It queried `POST /api/v2/search/hash` on the `www` host. That endpoint was withdrawn in API 2.35.0 and now answers `410 Gone` for keys created afterwards, and `www` only redirects to the bare domain. It now uses the supported per-hash lookup, `GET https://hybrid-analysis.com/api/v2/overview/<sha256>`, with the `User-Agent: Falcon Sandbox` header the API requires. Only SHA256 is advertised, because that endpoint is keyed by SHA256. A retired endpoint is now reported as a failure instead of looking like "no data".
 - **Spamhaus queries use the `history` mode** instead of `live`: a live-only query returned nothing for C2 infrastructure whose listing had rotated out, which is precisely what an investigation needs to see. Each hit now reports dataset, botnet family, first-seen date, validity window, ASN and country, and severity distinguishes a currently valid listing (`high`, marked `VIGENTE`) from a historical one (`medium`).
 - **Spamhaus never worked.** The plugin queried `api.spamhaus.org/api/v2/intel/ipv4/<ip>` and `/intel/domain/<domain>`, endpoints that do not exist in Spamhaus's API, so it could only ever return nothing. It now uses the documented Intelligence API: a login with username/password (`POST /api/v1/login`, realm `intel`) returns a 24-hour JWT, and lookups go to `/api/intel/v1/byobject/cidr/<DATASET>/listed/live/<IP>`. Spamhaus asks clients to request only one token per 24-hour window, so the token is cached at module level; a `403` drops the cached token and reports an authentication failure. Domain reputation needs a different endpoint and is no longer advertised until it is verified against the live API.
