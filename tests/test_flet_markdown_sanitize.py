@@ -193,6 +193,44 @@ class TestSanitizeMarkdownOutput:
         once = sanitize_markdown_output("![a](https://x.example/a.png) texto")
         assert sanitize_markdown_output(once) == once
 
+    @staticmethod
+    def _has_renderable_image(text: str) -> bool:
+        """True if *text* still holds any renderable image construct."""
+        if re.search(r"<\s*img\b", text, re.IGNORECASE):
+            return True
+        for m in re.finditer(r"(?<!\\)!\[([^\]]*)\]", text):
+            rest = text[m.end() :]
+            if rest.startswith("(") or rest.startswith("["):
+                return True
+            label = m.group(1).strip().lower()
+            if label and re.search(
+                rf"^ {{0,3}}\[{re.escape(label)}\]:\s*\S", text, re.IGNORECASE | re.MULTILINE
+            ):
+                return True
+        return False
+
+    MALFORMED = '![a](![b "t")\n\n[b]: https://attacker.example/leak.png\n'
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            '![a](![b "t")\n\n[b]: https://attacker.example/x.png',
+            "![a](![b][c) \n\n[c]: https://attacker.example/x.png",
+            "![a](<img src=x> junk)",
+            "![a](![![b)\n\n[b]: https://attacker.example/x.png",
+        ],
+    )
+    def test_adversarial_inputs_leave_no_renderable_image(self, payload):
+        from lupe.flet.utils import sanitize_markdown_output
+
+        assert not self._has_renderable_image(sanitize_markdown_output(payload))
+
+    def test_fixed_point_on_adversarial_input(self):
+        from lupe.flet.utils import sanitize_markdown_output
+
+        once = sanitize_markdown_output(self.MALFORMED)
+        assert sanitize_markdown_output(once) == once
+
 
 # ---------------------------------------------------------------------------
 # S12 — shared Markdown escape helper (lupe/flet/utils.py)

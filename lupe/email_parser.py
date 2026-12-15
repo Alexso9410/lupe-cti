@@ -158,16 +158,24 @@ PERSISTED_HEADERS: frozenset[str] = frozenset(
 # when the authserv-id (the token before the first ``;``) belongs to a
 # trusted local receiving server. Matching is case-insensitive.
 #
-# The default set is empty: by default NO Authentication-Results header is
-# trusted and unverified auth stays "none" (neutral — no fabricated pass is
-# displayed, and real failures reported by a trusted server still penalize
-# the phishing score).
+# The default set is empty. In that default configuration the trusted
+# identity is derived from the message itself (R3-001): the ``by`` host of
+# the topmost Received header — the receiving MTA that most recently handled
+# the message. Only Authentication-Results whose authserv-id matches that
+# identity, and Received-SPF evaluated by it, are then trusted; if the
+# message has no Received chain there is no established source and nothing
+# is trusted (unverified auth stays "none"). Arbitrary authserv-ids are
+# never trusted.
 #
 # Two configuration points, both documented and predictable:
 #
 # 1. Assign the deployment's own MX identities to this constant, e.g.
 #        lupe.email_parser.TRUSTED_AUTHSERV_IDS = frozenset({"mx.example.com"})
 # 2. Or pass ``trusted_authserv_ids=...`` to :func:`parse_eml` per call.
+#
+# When a non-empty set is configured, it is authoritative and the derived
+# identity is not used; a message whose topmost ``by`` host is not in the
+# set has no trusted verdicts.
 #
 # Received-SPF carries no authserv-id, so it is only consulted when the
 # most recent Received hop's ``by`` host matches a trusted identity (the
@@ -359,6 +367,13 @@ def _extract_auth_results(
     headers are ignored entirely, so a malicious sender cannot fabricate
     pass results; unknown auth stays "none".
 
+    With no configured trust anchor (the default: empty
+    :data:`TRUSTED_AUTHSERV_IDS` and no ``trusted_authserv_ids``), the
+    receiving identity is derived from the message itself: the ``by`` host
+    of the topmost Received header. Only Authentication-Results issued by
+    that identity are trusted; a message with no Received chain has no
+    established source and no Authentication-Results header is trusted.
+
     Falls back to Received-SPF only when the most recent Received hop's
     ``by`` host is itself a trusted identity, because Received-SPF carries
     no authserv-id and cannot be attributed to a source otherwise.
@@ -373,6 +388,21 @@ def _extract_auth_results(
         AuthResults with parsed authentication status.
     """
     trusted = _resolve_trusted_authserv_ids(trusted_authserv_ids)
+
+    # Default path (R3-001): with no configured trust anchor, derive the
+    # receiving identity from the topmost Received header's ``by`` host —
+    # the MTA that most recently handled the message. A non-empty
+    # configured set is authoritative and suppresses the derivation.
+    if not trusted:
+        hops = _extract_received_chain(msg)
+        if hops:
+            # by_host may capture trailing punctuation of the Received
+            # header (e.g. "mx.local.example;"); strip it for comparison.
+            derived = (hops[0].by_host or "").strip().lower().rstrip(";,")
+            if derived:
+                trusted = frozenset({derived})
+    # ``trusted`` now holds the effective set of identities whose verdicts
+    # may be trusted; it may remain empty, in which case nothing is trusted.
 
     spf = "none"
     dkim = "none"
@@ -806,9 +836,10 @@ def parse_eml(
         trusted_authserv_ids: Receiving server identities whose
             Authentication-Results / Received-SPF verdicts may be trusted
             (S4 / alert #21). ``None`` (default) uses
-            :data:`TRUSTED_AUTHSERV_IDS`, which is empty by default —
-            unverified authentication results are then reported as "none"
-            instead of being trusted.
+            :data:`TRUSTED_AUTHSERV_IDS`; when that set is empty, the
+            trusted identity is derived from the topmost Received header's
+            ``by`` host, and verdicts from any other authserv-id are
+            reported as "none" instead of being trusted.
 
     Returns:
         ParsedEmail with all extracted information. Never raises exceptions;
