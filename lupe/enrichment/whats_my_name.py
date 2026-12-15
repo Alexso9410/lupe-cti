@@ -12,6 +12,7 @@ import httpx
 from lupe.config import get_cache_dir
 from lupe.enrichment.base import EnrichmentPlugin
 from lupe.models import IOC, EnrichmentResult, IOCType, Severity
+from lupe.security.https_only import enforce_safe_url
 from lupe.security.rate_limit import RateLimiter
 
 logger = logging.getLogger(__name__)
@@ -166,6 +167,17 @@ class WhatsMyNamePlugin(EnrichmentPlugin):
                 return None
             url = url_template.replace("{account}", username)
             expected_code = site.get("e_code", 200)
+
+            # SSRF protection: the dataset is third-party content, so every
+            # uri_check URL (freshly fetched or read from cache) must pass
+            # the safe-URL gate before any outbound request is made.
+            try:
+                enforce_safe_url(url)
+            except ValueError as exc:
+                logger.debug(
+                    "Skipping unsafe WhatsMyName uri_check %r: %s", url, exc
+                )
+                return None
 
             # Per-host rate limit (extracted from the URL host)
             host = (urlparse(url).hostname or "").lower()
