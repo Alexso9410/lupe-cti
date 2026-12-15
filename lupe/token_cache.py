@@ -75,7 +75,16 @@ def _write_all(path: Path, data: dict) -> None:
         # On Windows POSIX modes are not meaningful (os.chmod only toggles the
         # read-only bit), so protection relies on the per-user configuration
         # directory ACL: %LOCALAPPDATA% is not readable by other users.
-        os.replace(temp_name, path)
+        # Windows can hold the fresh temp file briefly (indexer/antivirus), so
+        # retry the atomic swap a few times before giving up.
+        for attempt in range(5):
+            try:
+                os.replace(temp_name, path)
+                break
+            except PermissionError:
+                if os.name != "nt" or attempt == 4:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
     except BaseException:
         try:
             os.unlink(temp_name)

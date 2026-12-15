@@ -64,6 +64,24 @@ def _apply_copies(path: Path) -> None:
         logger.warning("Could not restrict permissions on %s", path)
 
 
+def _replace_with_retry(temp_name: str, path: Path, attempts: int = 5) -> None:
+    """``os.replace`` with a short retry for Windows file-lock contention.
+
+    On Windows an indexer or antivirus scan can hold the freshly written
+    temporary file open for a few milliseconds, which surfaces as
+    ``PermissionError``. A bounded retry keeps a credential save from failing for
+    a transient lock; on other platforms the error is raised immediately.
+    """
+    for attempt in range(attempts):
+        try:
+            os.replace(temp_name, path)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == attempts - 1:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
 def update_env_file(
     path: Path,
     updates: dict[str, str],
@@ -128,7 +146,7 @@ def update_env_file(
             temp.flush()
             os.fsync(temp.fileno())
         _apply_copies(Path(temp_name))
-        os.replace(temp_name, path)
+        _replace_with_retry(temp_name, path)
     except BaseException:
         try:
             os.unlink(temp_name)
