@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
 import sqlite3
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS iocs (
@@ -98,7 +102,28 @@ class Database:
         self._conn = sqlite3.connect(str(resolved), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
+        self._restrict_permissions(resolved)
         self._migrate()
+
+    @staticmethod
+    def _restrict_permissions(path: Path) -> None:
+        """Restrict the database file and its parent directory to the owner.
+
+        Stored IOC data and case notes must not be readable by other local
+        users: on POSIX the parent directory is chmod 0700 and the database
+        file 0600. On Windows POSIX modes are not meaningful (os.chmod only
+        toggles the read-only bit), so protection relies on the per-user data
+        directory ACL, as in lupe/token_cache.py.
+        """
+        if os.name == "nt":
+            return
+        try:
+            path.parent.chmod(0o700)
+            path.chmod(0o600)
+        except OSError:
+            logger.warning(
+                "Could not restrict permissions on the database at %s", path
+            )
 
     def _migrate(self) -> None:
         """Create all tables and indexes if they do not already exist."""
