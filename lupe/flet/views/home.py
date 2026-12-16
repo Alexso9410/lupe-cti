@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import flet as ft
 
+from lupe import __version__
 from lupe.flet.theme import CYAN, MATRIX_GREEN
 
 LUPE_BANNER = r"""
@@ -53,6 +54,14 @@ def build_home_view(on_navigate: object) -> ft.Control:
         weight=ft.FontWeight.W_300,
     )
 
+    version_text = ft.Text(
+        f"v{__version__}",
+        color=CYAN,
+        size=12,
+        text_align=ft.TextAlign.CENTER,
+        weight=ft.FontWeight.W_300,
+    )
+
     nav_cards = []
     for label, icon, view_name in _NAV_ITEMS:
         card = ft.Card(
@@ -78,7 +87,11 @@ def build_home_view(on_navigate: object) -> ft.Control:
         controls=[
             ft.Container(content=banner_text, alignment=ft.alignment.Alignment.CENTER),
             ft.Container(
-                content=subtitle_text,
+                content=ft.Column(
+                    controls=[subtitle_text, version_text],
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=2,
+                ),
                 alignment=ft.alignment.Alignment.CENTER,
                 padding=ft.Padding.only(bottom=24),
             ),

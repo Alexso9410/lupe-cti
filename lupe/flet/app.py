@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import flet as ft
 
+from lupe import __version__
 from lupe.flet.theme import (
     DARK_BG,
     MATRIX_GREEN,
@@ -45,7 +46,7 @@ class LupeFletApp:
         Args:
             page: The Flet page object.
         """
-        page.title = "Lupe CTI"
+        page.title = f"Lupe CTI v{__version__}"
         page.theme_mode = THEME_MODE
         page.theme = ft.Theme(
             color_scheme_seed=MATRIX_GREEN,
