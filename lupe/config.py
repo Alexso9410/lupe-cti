@@ -114,6 +114,14 @@ class Settings(BaseSettings):
     misp_url: str | None = None
     misp_key: str | None = None
 
+    # S4 / alert #21 — trust anchor for Authentication-Results and
+    # Received-SPF verdicts in the email parser. Comma-separated
+    # authserv-ids of the deployment's own receiving servers, e.g.
+    # "mx.example.com,mx2.example.com" (LUPE_TRUSTED_AUTHSERV_IDS). This
+    # anchor comes from OUTSIDE the analyzed message; empty (default)
+    # trusts nothing, so fabricated authentication headers cannot pass.
+    trusted_authserv_ids: str = ""
+
     # New enrichment keys
     hybrid_analysis_key: str | None = None
     censys_id: str | None = None

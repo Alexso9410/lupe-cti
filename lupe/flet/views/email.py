@@ -9,7 +9,7 @@ import flet as ft
 from lupe.email_analyzer import analyze_email
 from lupe.email_parser import parse_eml
 from lupe.flet.theme import CYAN, MATRIX_GREEN
-from lupe.flet.utils import show_snackbar
+from lupe.flet.utils import escape_markdown, show_snackbar
 from lupe.flet.views.settings import load_settings
 
 
@@ -253,12 +253,12 @@ def _format_result(result) -> str:
     h = result.headers
 
     lines.append("## Email Headers")
-    lines.append(f"- **From:** {h.from_addr}")
-    lines.append(f"- **To:** {', '.join(h.to_addr)}")
-    lines.append(f"- **Subject:** {h.subject}")
+    lines.append(f"- **From:** {escape_markdown(h.from_addr)}")
+    lines.append(f"- **To:** {', '.join(escape_markdown(addr) for addr in h.to_addr)}")
+    lines.append(f"- **Subject:** {escape_markdown(h.subject)}")
     lines.append(f"- **Date:** {h.date}")
     if h.reply_to:
-        lines.append(f"- **Reply-To:** {h.reply_to}")
+        lines.append(f"- **Reply-To:** {escape_markdown(h.reply_to)}")
 
     lines.append("")
     lines.append("## Authentication")
@@ -286,7 +286,9 @@ def _format_result(result) -> str:
         lines.append("## Attachments")
         for att in result.attachments:
             exec_flag = " ⚠️ EXECUTABLE" if att.is_executable else ""
-            lines.append(f"- {att.filename} ({att.mime_type}, {att.size_bytes} bytes)")
+            lines.append(
+                f"- {escape_markdown(att.filename)} ({att.mime_type}, {att.size_bytes} bytes)"
+            )
             lines.append(f"  SHA-256: `{att.sha256}`{exec_flag}")
 
     return "\n".join(lines)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
@@ -18,6 +19,7 @@ from lupe.db import Database
 from lupe.email_analyzer import analyze_email
 from lupe.email_parser import parse_eml
 from lupe.enrichment import run_enrichment, run_enrichment_detailed
+from lupe.env_file import ENV_FILE_MODE
 from lupe.ioc_detect import detect_ioc
 from lupe.logging_config import setup_logging
 from lupe.models import IOC, EnrichmentResult, IOCType, Severity, SourceFailure
@@ -1165,6 +1167,23 @@ def config_set(
         new_lines.append(f"{key_upper}={value}")
 
     env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+
+    # The credential file holds API keys: restrict it to the owner (0600) and
+    # keep the config directory owner-only (0700) so other local users cannot
+    # read it, even under a permissive umask. POSIX modes are not meaningful on
+    # Windows (os.chmod only toggles the read-only bit); protection there
+    # relies on the per-user config directory ACL set by
+    # lupe.config.ensure_dirs — same convention as
+    # lupe/integrations/token_cache.py and lupe/env_file.py.
+    if os.name != "nt":
+        try:
+            os.chmod(env_path, ENV_FILE_MODE)
+        except OSError:  # pragma: no cover - depends on the filesystem
+            logger.warning("Could not restrict permissions on %s", env_path)
+        try:
+            os.chmod(env_path.parent, 0o700)
+        except OSError:  # pragma: no cover - depends on the filesystem
+            logger.warning("Could not restrict permissions on %s", env_path.parent)
 
     action = "Updated" if updated else "Added"
     console.print(

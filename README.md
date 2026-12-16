@@ -125,6 +125,7 @@ Lupe CTI uses environment variables with the `LUPE_` prefix. You can set them in
 | `LUPE_HYBRID_ANALYSIS_KEY` | Hybrid Analysis API key | — |
 | `LUPE_CENSYS_ID` | Censys API ID | — |
 | `LUPE_CENSYS_SECRET` | Censys API secret | — |
+| `LUPE_TRUSTED_AUTHSERV_IDS` | Comma-separated authserv-ids of your own receiving servers (e.g. `mx.example.com,mx2.example.com`) trusted for Authentication-Results / Received-SPF verdicts when parsing emails | *(empty = trust no verdict; SPF/DKIM/DMARC stay `none`)* |
 | `LUPE_DB_PATH` | Custom database path | XDG default |
 
 ### Settings File
