@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 
-from lupe.llm.base import LLMProvider, ModelInfo
+from lupe.llm.base import LLMProvider, ModelInfo, post_with_retry
 from lupe.llm.registry import register_provider
 
 if TYPE_CHECKING:
@@ -31,11 +31,12 @@ class AnthropicProvider(LLMProvider):
         self._model = _DEFAULT_MODEL
 
     async def generate(self, prompt: str, *, system: str | None = None) -> str:
+        self.last_error = None
         messages = [{"role": "user", "content": prompt}]
         payload: dict = {
             "model": self._model,
             "messages": messages,
-            "max_tokens": 2048,
+            "max_tokens": 8192,
         }
         if system:
             payload["system"] = system
@@ -46,24 +47,25 @@ class AnthropicProvider(LLMProvider):
             "anthropic-version": "2023-06-01",
         }
 
-        try:
-            async with httpx.AsyncClient() as client:
-                response = await client.post(
+        async with httpx.AsyncClient() as client:
+            response = await post_with_retry(
+                self,
+                lambda: client.post(
                     "https://api.anthropic.com/v1/messages",
                     json=payload,
                     headers=headers,
                     timeout=120.0,
-                )
-        except httpx.RequestError:
-            return ""
+                ),
+            )
 
-        if response.status_code != 200:
+        if response is None or response.status_code != 200:
             return ""
 
         try:
             data: dict = response.json()
             return str(data["content"][0]["text"])
-        except (KeyError, IndexError, ValueError):
+        except (KeyError, IndexError, ValueError) as exc:
+            self.last_error = f"unexpected response structure: {exc}"[:200]
             return ""
 
     async def stream(self, prompt: str, *, system: str | None = None) -> AsyncIterator[str]:
@@ -71,7 +73,7 @@ class AnthropicProvider(LLMProvider):
         payload: dict = {
             "model": self._model,
             "messages": messages,
-            "max_tokens": 2048,
+            "max_tokens": 8192,
             "stream": True,
         }
         if system:

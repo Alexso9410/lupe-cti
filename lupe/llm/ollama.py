@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 
-from lupe.llm.base import LLMProvider, ModelInfo
+from lupe.llm.base import LLMProvider, ModelInfo, post_with_retry
 from lupe.llm.registry import register_provider
 from lupe.security.https_only import enforce_safe_url
 
@@ -37,6 +37,7 @@ class OllamaProvider(LLMProvider):
         self._api_key = getattr(settings, "ollama_api_key", None) or None
 
     async def generate(self, prompt: str, *, system: str | None = None) -> str:
+        self.last_error = None
         messages: list[dict[str, str]] = []
         if system:
             messages.append({"role": "system", "content": system})
@@ -46,6 +47,7 @@ class OllamaProvider(LLMProvider):
             "model": self._model,
             "messages": messages,
             "stream": False,
+            "max_tokens": 4096,
         }
         url = f"{self._base_url}/v1/chat/completions"
 
@@ -53,22 +55,20 @@ class OllamaProvider(LLMProvider):
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
 
-        try:
-            async with httpx.AsyncClient() as client:
-                response = await client.post(url, json=payload, headers=headers, timeout=120.0)
-        except httpx.ConnectError:
-            logger.debug("Ollama not reachable at %s", self._base_url)
-            return ""
-        except httpx.RequestError:
-            return ""
+        async with httpx.AsyncClient() as client:
+            response = await post_with_retry(
+                self,
+                lambda: client.post(url, json=payload, headers=headers, timeout=120.0),
+            )
 
-        if response.status_code != 200:
+        if response is None or response.status_code != 200:
             return ""
 
         try:
             data: dict = response.json()
             return str(data["choices"][0]["message"]["content"])
-        except (KeyError, IndexError, ValueError):
+        except (KeyError, IndexError, ValueError) as exc:
+            self.last_error = f"unexpected response structure: {exc}"[:200]
             return ""
 
     async def stream(self, prompt: str, *, system: str | None = None) -> AsyncIterator[str]:
