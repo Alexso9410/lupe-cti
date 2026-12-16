@@ -123,8 +123,10 @@ class Database:
             return
         try:
             if restrict_parent:
-                path.parent.chmod(0o700)
-            path.chmod(0o600)
+                # os.chmod is called directly (not Path.chmod) so tests can
+                # spy on os.chmod consistently on every Python version.
+                os.chmod(path.parent, 0o700)
+            os.chmod(path, 0o600)
         except OSError:
             logger.warning(
                 "Could not restrict permissions on the database at %s", path

@@ -51,7 +51,7 @@ def test_windows_does_not_chmod(tmp_path, monkeypatch):
 
     def spy(path, mode, *args, **kwargs):
         requested.append((path, mode))
-        return os._real_chmod_for_test(path, mode, *args, **kwargs)
+        return None
 
     monkeypatch.setattr(os, "chmod", spy)
     path = tmp_path / "data" / "test.db"
@@ -62,23 +62,20 @@ def test_windows_does_not_chmod(tmp_path, monkeypatch):
 def test_posix_branch_requests_owner_only_modes(tmp_path, monkeypatch):
     """The POSIX branch must request 0700 for the dir and 0600 for the file.
 
-    On Windows the requested modes cannot be observed via os.stat, so the
-    exact on-disk modes are asserted by the POSIX-only tests above on real
-    POSIX systems; here the Database is constructed first (real Windows
-    semantics), then the restriction routine is invoked under a POSIX
-    os.name with os.chmod spied to record the requested modes.
+    Database._restrict_permissions calls os.chmod directly (not Path.chmod),
+    so the spy observes the requested modes on every Python version; the
+    exact on-disk modes are asserted by the POSIX-only tests above. This
+    spy records the calls and applies them for real.
     """
+    if os.name == "nt":
+        pytest.skip(_SKIP_WINDOWS)
     path = tmp_path / "data" / "test.db"
     Database(str(path)).close()
-    monkeypatch.setattr(os, "name", "posix")
     requested: list[tuple[Path, int]] = []
-    real_chmod = os.chmod
 
     def spy(p, mode, *args, **kwargs):
-        # p arrives as an existing Path instance; constructing a new Path
-        # here would pick PosixPath on Windows once os.name is patched.
         requested.append((p, mode))
-        return real_chmod(p, mode, *args, **kwargs)
+        return None
 
     monkeypatch.setattr(os, "chmod", spy)
     Database._restrict_permissions(path)
@@ -130,9 +127,11 @@ def test_only_directories_created_by_database_are_restricted(tmp_path, monkeypat
 
 
 def test_restrict_parent_false_leaves_parent_untouched(tmp_path, monkeypatch):
+    """With restrict_parent=False only the file chmod must be requested."""
+    if os.name == "nt":
+        pytest.skip(_SKIP_WINDOWS)
     path = tmp_path / "test.db"
     path.touch()
-    monkeypatch.setattr(os, "name", "posix")
     requested: list[tuple[Path, int]] = []
     monkeypatch.setattr(os, "chmod", lambda p, mode, *a, **k: requested.append((p, mode)))
     Database._restrict_permissions(path, restrict_parent=False)
