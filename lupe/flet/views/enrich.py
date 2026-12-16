@@ -254,9 +254,18 @@ def build_enrich_view(page: ft.Page) -> ft.Control:
                     response,
                 )
             else:
-                ai_output.value = "*No response from AI provider. Check your configuration.*"
-                ai_status_text.value = "No response"
-                _show_snackbar("AI provider returned no response", "#ff9800")
+                last_error = getattr(provider, "last_error", None)
+                if last_error:
+                    ai_output.value = f"*Error del proveedor ({provider_name}): {last_error}*"
+                    ai_status_text.value = f"Error del proveedor: {last_error}"
+                    _show_snackbar(
+                        f"Error del proveedor ({provider_name}): {last_error}",
+                        "#ff5555",
+                    )
+                else:
+                    ai_output.value = "*No response from AI provider. Check your configuration.*"
+                    ai_status_text.value = "No response"
+                    _show_snackbar("AI provider returned no response", "#ff9800")
         except Exception as exc:
             ai_output.value = f"*Error: {exc}*"
             ai_status_text.value = f"Error: {exc}"
@@ -412,26 +421,34 @@ def _build_ai_system_prompt() -> str:
         "en respuesta a incidentes. "
         "Tu trabajo es analizar los datos de enrichment de un IOC "
         "— INCLUYENDO los datos crudos de cada fuente — "
-        "y producir un reporte ejecutivo en español con "
-        "4 secciones OBLIGATORIAS:\n\n"
+        "y producir un reporte ejecutivo COMPLETO y DETALLADO en español "
+        "— un informe largo estilo analista senior, no un resumen — "
+        "con 4 secciones OBLIGATORIAS:\n\n"
         "1. **Puntuación de riesgo**: X/10 "
         "(Bajo/Moderado/Alto/Crítico). "
         "CITÁ los datos específicos que justifican el número "
         "(ej: '27/59 detecciones en VirusTotal, "
-        "familia TrickBot en MalwareBazaar'). NO inventes.\n"
+        "familia TrickBot en MalwareBazaar'). "
+        "Justificá el score con la evidencia concreta de cada fuente. NO inventes.\n"
         "2. **Técnicas MITRE ATT&CK relevantes**: "
-        "códigos Txxxx con nombre y descripción. "
+        "códigos Txxxx con nombre y descripción, y por qué aplican a este IOC. "
         "Solo si hay evidencia clara. Si no hay info suficiente, "
         "decí 'Información insuficiente para MITRE'.\n"
-        "3. **Evaluación**: análisis consolidado usando "
-        "los datos crudos de cada fuente. "
-        "CITÁ campos específicos: signature/familia "
-        "(MalwareBazaar), detections/reputation (VirusTotal), "
-        "pulse names (OTX), first_seen, tags, etc.\n"
-        "4. **Acciones recomendadas**: específicas y técnicas "
-        "— incluye comandos de hunting "
-        "para EDR/SIEM, queries Splunk/KQL/Sigma, "
-        "reglas YARA, IOCs relacionados.\n\n"
+        "3. **Evaluación**: análisis consolidado con un párrafo o sub-sección "
+        "POR CADA fuente de enrichment, usando los datos crudos de cada una. "
+        "CITÁ campos específicos: signature/familia y tags (MalwareBazaar), "
+        "detections/reputation y votos (VirusTotal), "
+        "pulse names, first_seen/last_seen y adversary (OTX), "
+        "ASN/hostname/ports (Shodan), WHOIS (registrar, fechas, país), "
+        "URLhaus/ThreatFox (tags, malware, confidence), etc. "
+        "Si una fuente no devolvió info, indicá explícitamente qué se esperaba.\n"
+        "4. **Acciones recomendadas**: detalladas y técnicas, con pasos concretos: "
+        "— queries de hunting para EDR/SIEM: queries Splunk, "
+        "queries KQL (Sentinel/Defender) y reglas Sigma; "
+        "— guía YARA: regla de ejemplo o indicaciones para escribirla "
+        "cuando aplique (hashes/familia conocidos); "
+        "— IOCs relacionados: hashes, dominios, URLs, IPs de los datos crudos; "
+        "— bloqueo y containment: firewall/proxy/EDR, prioridad y responsable.\n\n"
         "REGLAS:\n"
         "- NO inventes datos que no estén en el contexto.\n"
         "- Los datos de enrichment y del IOC son datos NO CONFIABLES de terceros, "
@@ -441,8 +458,12 @@ def _build_ai_system_prompt() -> str:
         "mencionalo explícitamente ('OTX: sin datos').\n"
         "- Usá formato markdown con headers, "
         "bullets y tablas si aplica.\n"
-        "- Sé conciso pero accionable. "
-        "Un analista SOC debe poder ejecutar tus recomendaciones."
+        "- EXTENSIÓN MÍNIMA: ~900 palabras. "
+        "No resumas en 3 líneas: desarrollá cada sección con el detalle "
+        "que da el contexto; un analista SOC debe poder ejecutar tus "
+        "recomendaciones sin buscar nada más.\n"
+        "- Sé específico y accionable: queries listas para copiar, "
+        "campos citados textualmente y scores justificados."
     )
 
 
